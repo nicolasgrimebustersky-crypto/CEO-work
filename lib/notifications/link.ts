@@ -22,7 +22,9 @@ export function notificationLink(item: {
     case "customer":
       return routes.customer(target.id ?? "");
     case "messages":
-      return routes.messages;
+      return target.id
+        ? `${routes.messages}?customer=${encodeURIComponent(target.id)}`
+        : routes.messages;
     case "invoices":
       return routes.invoices;
     case "knockRoutes":

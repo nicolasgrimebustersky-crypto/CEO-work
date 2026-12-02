@@ -180,6 +180,8 @@ export interface Customer {
    * recorded afterwards. Cleared only by them texting START.
    */
   smsOptOut?: SmsOptOut | null;
+  /** Newest SMS timestamp viewed by the crew; newer replies return to Needs reply. */
+  smsReadThroughAt?: Timestamp | null;
   /**
    * The blue "new" dot. Set when somebody submits a website form (a new client,
    * or an existing one asking again) and cleared the first time anyone opens

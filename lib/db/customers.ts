@@ -7,6 +7,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   Timestamp,
   updateDoc,
@@ -126,6 +127,7 @@ export function toCustomer(snap: QueryDocumentSnapshot<DocumentData>): Customer 
     phoneE164: typeof data.phoneE164 === "string" ? data.phoneE164 : "",
     smsConsent: asSmsConsent(data.smsConsent),
     smsOptOut: asSmsOptOut(data.smsOptOut),
+    smsReadThroughAt: data.smsReadThroughAt instanceof Timestamp ? data.smsReadThroughAt : null,
     unseenSince: data.unseenSince instanceof Timestamp ? data.unseenSince : null,
     email: typeof data.email === "string" ? data.email : "",
     address: typeof data.address === "string" ? data.address : "",
@@ -520,6 +522,35 @@ export async function markContacted(customer: Customer, author: Author): Promise
  */
 export async function markCustomerSeen(id: string): Promise<void> {
   await writeCustomer(id, { unseenSince: null });
+}
+
+/** Mark only the messages actually displayed, never a newer reply arriving concurrently. */
+export async function markSmsThreadRead(
+  customerId: string,
+  throughMillis: number,
+  author: Author,
+): Promise<void> {
+  if (!Number.isFinite(throughMillis) || throughMillis < 0) return;
+  const patch = {
+    smsReadThroughAt: Timestamp.fromMillis(throughMillis),
+    updatedAt: serverTimestamp(),
+    updatedBy: author.uid,
+    updatedByName: author.displayName,
+  };
+  if (isDemoMode) {
+    const customer = demo.get<Customer>(COLLECTIONS.customers, customerId);
+    if (!customer || (customer.smsReadThroughAt?.toMillis() ?? -1) >= throughMillis) return;
+    await writeCustomer(customerId, patch);
+    return;
+  }
+  const ref = doc(getDb(), COLLECTIONS.customers, customerId);
+  await runTransaction(getDb(), async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists()) return;
+    const previous = snapshot.data().smsReadThroughAt;
+    if (previous instanceof Timestamp && previous.toMillis() >= throughMillis) return;
+    transaction.update(ref, patch);
+  });
 }
 
 export async function deleteCustomer(id: string): Promise<void> {
