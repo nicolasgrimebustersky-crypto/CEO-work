@@ -32,6 +32,7 @@ const {
   receivesCategory,
   receivesEvent,
 } = await import("../lib/notifications/events.ts");
+const { notificationLink } = await import("../lib/notifications/link.ts");
 
 describe("the catalogue", () => {
   test("covers every area of the app, not just the schedule", () => {
@@ -81,6 +82,7 @@ describe("where a notification lands", () => {
     "pipeline",
     "chat",
     "chatThread",
+    "messages",
     "equipment",
     "tasks",
   ]);
@@ -168,12 +170,24 @@ describe("who gets told", () => {
 });
 
 describe("the shape the demo and the server both rely on", () => {
+  test("a reply notification opens the matching conversation", () => {
+    assert.deepEqual(destinationFor({ type: "sms_in", customerId: "cus_1" }), {
+      screen: "messages", id: "cus_1",
+    });
+    assert.equal(notificationLink({ type: "sms_in", customerId: "cus_1" }), "/messages?customer=cus_1");
+    assert.equal(notificationLink({ type: "sms_in", customerId: "a/b &c" }), "/messages?customer=a%2Fb%20%26c");
+  });
+
+  test("an unknown-number reply opens the inbox", () => {
+    assert.deepEqual(destinationFor({ type: "sms_in" }), { screen: "messages" });
+    assert.equal(notificationLink({ type: "sms_in" }), "/messages");
+  });
+
   test("destinations are limited to screens that exist", () => {
     const known = new Set([
       "customer",
       // A reply can arrive from a number no customer record holds, so sms_in
-      // resolves to the record when there is one and to the Messages inbox
-      // when there is not. /messages is app/messages/page.tsx.
+      // opens its conversation when known and the Messages inbox otherwise.
       "messages",
       "document",
       "invoices",

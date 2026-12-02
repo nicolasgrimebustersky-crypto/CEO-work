@@ -276,10 +276,10 @@ export function destinationFor(item: {
     case "tasks":
       return { screen: "tasks" };
     case "messages":
-      // Straight to the record when we know whose it is — that is the fuller
-      // context. Only a text we could not match falls through to the inbox.
+      // Open the conversation so viewing a reply also clears its unread
+      // state. Unknown numbers still land in the inbox.
       return item.customerId
-        ? { screen: "customer", id: item.customerId }
+        ? { screen: "messages", id: item.customerId }
         : { screen: "messages" };
     case "customer":
     default:

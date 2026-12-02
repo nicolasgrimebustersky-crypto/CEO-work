@@ -109,6 +109,49 @@ describe("who is waiting on an answer", () => {
     assert.equal(buildThreads([customer("c1", notes)])[0].needsReply, false);
   });
 
+  test("viewing an inbound reply clears the queue and badge after reloading", () => {
+    const viewed = {
+      ...customer("c1", [note("a", "sms_in", "Thanks!", 5)]),
+      smsReadThroughAt: at(5),
+    };
+    const threads = buildThreads([viewed]);
+    assert.equal(threads[0].needsReply, false);
+    assert.equal(needsReplyCount(threads), 0);
+    assert.equal(threads[0].messages[0].text, "Thanks!");
+    assert.equal(buildThreads([{ ...viewed }])[0].needsReply, false);
+  });
+
+  test("a new reply after the viewed message returns to the queue", () => {
+    const viewed = {
+      ...customer("c1", [
+        note("a", "sms_in", "Thanks!", 5),
+        note("b", "sms_in", "One more question", 1),
+      ]),
+      smsReadThroughAt: at(5),
+    };
+    const threads = buildThreads([viewed]);
+    assert.equal(threads[0].needsReply, true);
+    assert.equal(needsReplyCount(threads), 1);
+  });
+
+  test("a missing or null marker preserves existing unread replies", () => {
+    for (const smsReadThroughAt of [undefined, null]) {
+      const threads = buildThreads([{
+        ...customer("c1", [note("a", "sms_in", "Hello", 5)]),
+        smsReadThroughAt,
+      }]);
+      assert.equal(threads[0].needsReply, true);
+    }
+  });
+
+  test("an outbound message stays cleared even with an older read marker", () => {
+    const threads = buildThreads([{
+      ...customer("c1", [note("a", "sms_in", "Hello", 5), note("b", "sms_out", "Hi", 1)]),
+      smsReadThroughAt: at(10),
+    }]);
+    assert.equal(threads[0].needsReply, false);
+  });
+
   test("the badge counts conversations, not messages", () => {
     const threads = buildThreads([
       customer("c1", [note("a", "sms_in", "one", 5), note("b", "sms_in", "two", 4)]),

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
+import { useTeam } from "@/components/providers/TeamProvider";
+import { markSmsThreadRead } from "@/lib/db/customers";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
 import { customerName, formatPhone, formatTimestamp } from "@/lib/format";
@@ -32,6 +34,9 @@ export function ThreadSheet({
   customer: Customer;
   onClose: () => void;
 }) {
+  const { author } = useTeam();
+  const [readError, setReadError] = useState<string | null>(null);
+  const [readAttempt, setReadAttempt] = useState(0);
   const [body, setBody] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +47,32 @@ export function ThreadSheet({
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [thread.messages.length]);
+
+  const latestInboundAt = thread.last.direction === "in" ? thread.last.at.toMillis() : null;
+  const readThrough = customer.smsReadThroughAt?.toMillis() ?? -1;
+
+  // Acknowledge the message actually rendered, never the current wall clock:
+  // a reply arriving during this write must still count as new.
+  useEffect(() => {
+    if (!author || latestInboundAt === null || latestInboundAt <= readThrough) return;
+    let active = true;
+    let saving = false;
+    const markViewed = () => {
+      if (document.visibilityState !== "visible" || saving) return;
+      saving = true;
+      setReadError(null);
+      void markSmsThreadRead(customer.id, latestInboundAt, author).catch(() => {
+        saving = false;
+        if (active) setReadError("Could not mark this conversation as viewed. Please retry.");
+      });
+    };
+    markViewed();
+    document.addEventListener("visibilitychange", markViewed);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", markViewed);
+    };
+  }, [author, customer.id, latestInboundAt, readThrough, readAttempt]);
 
   async function send() {
     const text = body.trim();
@@ -135,6 +166,13 @@ export function ThreadSheet({
           Open customer
         </Link>
       </div>
+
+      {readError ? (
+        <div role="alert" className="mb-3 rounded-xl border border-danger/60 bg-danger/15 px-3 py-2.5 text-base font-semibold text-ink">
+          <p>{readError}</p>
+          <Button variant="secondary" onClick={() => setReadAttempt((attempt) => attempt + 1)}>Retry</Button>
+        </div>
+      ) : null}
 
       <ol className="flex flex-col gap-2">
         {thread.messages.map((message) => {

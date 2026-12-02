@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { useCustomers } from "@/components/providers/CustomersProvider";
@@ -34,6 +35,8 @@ import { UnmatchedInbox } from "./UnmatchedInbox";
  * with a clock on it. The rest is history and can wait for a tap.
  */
 export function MessagesScreen() {
+  const router = useRouter();
+  const requestedCustomerId = useSearchParams().get("customer");
   const { customers, byId, loading } = useCustomers();
   const [view, setView] = useState<"needs_reply" | "all" | "incoming">("needs_reply");
   const onlyUnanswered = view === "needs_reply";
@@ -43,7 +46,16 @@ export function MessagesScreen() {
   // tap: the list behind the sheet updated and the open conversation did not,
   // which meant the one screen you are watching when you are waiting on an
   // answer was the one screen that never showed it arriving.
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(requestedCustomerId);
+
+  useEffect(() => {
+    if (requestedCustomerId) setOpenId(requestedCustomerId);
+  }, [requestedCustomerId]);
+
+  function closeThread() {
+    setOpenId(null);
+    if (requestedCustomerId) router.replace("/messages", { scroll: false });
+  }
 
   const threads = useMemo(() => buildThreads(customers), [customers]);
   const waiting = needsReplyCount(threads);
@@ -167,9 +179,10 @@ export function MessagesScreen() {
 
       {open ? (
         <ThreadSheet
+          key={open.customer.id}
           thread={open.thread}
           customer={open.customer}
-          onClose={() => setOpenId(null)}
+          onClose={closeThread}
         />
       ) : null}
     </div>

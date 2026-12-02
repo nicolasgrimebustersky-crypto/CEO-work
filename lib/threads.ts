@@ -31,6 +31,7 @@ interface NoteLike {
 interface CustomerLike {
   id: string;
   notes: NoteLike[];
+  smsReadThroughAt?: TimeLike | null;
 }
 
 export interface ThreadMessage {
@@ -50,12 +51,9 @@ export interface Thread {
   /** The most recent message. Threads with none are never built. */
   last: ThreadMessage;
   /**
-   * The customer said something and nobody has answered.
-   *
-   * Derived from the messages rather than stored as a flag. A flag would need
-   * writing, syncing between two phones, and clearing correctly — and would be
-   * wrong the moment one of those failed. This cannot drift: if the last
-   * message came from them, they are waiting.
+   * The last text is inbound and has neither been viewed nor answered.
+   * The shared read-through marker only covers messages already displayed;
+   * a newer incoming text puts the conversation back in the queue.
    */
   needsReply: boolean;
 }
@@ -91,7 +89,8 @@ export function buildThreads(customers: readonly CustomerLike[]): Thread[] {
       customerId: customer.id,
       messages,
       last,
-      needsReply: last.direction === "in",
+      needsReply: last.direction === "in"
+        && last.at.toMillis() > (customer.smsReadThroughAt?.toMillis() ?? -1),
     });
   }
 
