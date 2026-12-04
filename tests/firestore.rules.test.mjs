@@ -3213,3 +3213,21 @@ describe("scheduling an estimate whose stored shape is invalid", () => {
     );
   });
 });
+
+/* Gmail credentials, OAuth state, and email drafts are server-only. */
+describe("commercial email private storage", () => {
+  for (const name of ["privateGmailConnections", "privateGmailOAuthStates", "privateEmailDrafts"]) {
+    test(`${name} denies direct client reads and writes, including the owner`, async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), name, "secret"), { orgId: ORG_ID, ownerUid: "alice" });
+      });
+      for (const db of [admin, alice, bob, mallory, anon]) {
+        await assertFails(getDoc(doc(db, name, "secret")));
+        await assertFails(getDocs(collection(db, name)));
+        await assertFails(setDoc(doc(db, name, "forged"), { orgId: ORG_ID }));
+        await assertFails(updateDoc(doc(db, name, "secret"), { forged: true }));
+        await assertFails(deleteDoc(doc(db, name, "secret")));
+      }
+    });
+  }
+});

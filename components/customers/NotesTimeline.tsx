@@ -10,6 +10,7 @@ const KIND_LABEL: Record<NoteKind, string> = {
   status_change: "Status",
   sms_out: "Text sent",
   sms_in: "Text received",
+  email_out: "Email sent",
   quote: "Quote",
   job: "Job",
   stage_change: "Pipeline",

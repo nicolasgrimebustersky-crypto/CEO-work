@@ -21,7 +21,7 @@ export interface DesktopGroup<T> {
 export const DESKTOP_GROUPS: readonly { label: string; hrefs: readonly string[] }[] = [
   { label: "Today", hrefs: ["/dashboard", "/schedule", "/map", "/routes"] },
   { label: "Money", hrefs: ["/invoices", "/reports", "/expenses", "/mileage", "/pay"] },
-  { label: "Clients", hrefs: ["/customers", "/pipeline", "/tasks", "/messages", "/campaigns"] },
+  { label: "Clients", hrefs: ["/customers", "/pipeline", "/tasks", "/messages", "/emails", "/campaigns"] },
   { label: "Workspace", hrefs: ["/chat", "/automations", "/services", "/equipment"] },
 ];
 

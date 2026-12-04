@@ -68,6 +68,7 @@ export const NOTE_KINDS = [
   "status_change",
   "sms_out",
   "sms_in",
+  "email_out",
   "quote",
   "job",
   "stage_change",
