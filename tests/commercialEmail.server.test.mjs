@@ -6,7 +6,10 @@ import { fakeServiceAccountB64 } from "./helpers/fakeServiceAccount.mjs";
 register("./helpers/serverAuthLoader.mjs", import.meta.url);
 
 assert.ok(process.env.FIRESTORE_EMULATOR_HOST, "Run only against the Firestore emulator; this test writes drafts and customers.");
-process.env.FIREBASE_SERVICE_ACCOUNT_KEY = fakeServiceAccountB64("demo-grimebusters-views");
+// Node runs the server test files concurrently. automationRun.server clears
+// its project's customers before each test, so email fixtures need their own
+// emulator namespace rather than sharing demo-grimebusters-views.
+process.env.FIREBASE_SERVICE_ACCOUNT_KEY = fakeServiceAccountB64("demo-grimebusters-email");
 
 const { adminDb } = await import("@/lib/server/admin.ts");
 const { GmailError } = await import("@/lib/server/gmail.ts");
