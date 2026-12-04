@@ -67,7 +67,7 @@ export function CustomerDetailScreen() {
 
   const { byId, loading } = useCustomers();
   const { forCustomer } = useDocuments();
-  const { author, colorFor, nameFor } = useTeam();
+  const { author, colorFor, nameFor, isAdmin } = useTeam();
   const notify = useNotify();
   const documents = forCustomer(customerId);
   const router = useRouter();
@@ -329,6 +329,12 @@ export function CustomerDetailScreen() {
             </Link>
           )}
         </section>
+
+        {isAdmin && customer.propertyType === "commercial" ? (
+          <Link href={routes.customerEmail(customer.id)} className="tap-target inline-flex items-center justify-center rounded-xl border border-accent/40 bg-accent/10 px-4 py-3 font-bold text-accent">
+            Write a commercial email
+          </Link>
+        ) : null}
 
         <section>
           <div className="mb-2 flex items-center justify-between gap-2">

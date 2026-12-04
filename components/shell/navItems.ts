@@ -109,6 +109,12 @@ export const DRAWER_ONLY: NavItem[] = [
     hint: "Texts to and from customers, and who is waiting",
   },
   {
+    href: routes.emails,
+    label: "Email builder",
+    icon: MessageIcon,
+    hint: "Commercial emails, drafts, and your connected Gmail",
+  },
+  {
     href: routes.campaigns,
     label: "Campaigns",
     icon: MegaphoneIcon,

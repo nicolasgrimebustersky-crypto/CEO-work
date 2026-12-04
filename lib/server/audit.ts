@@ -37,6 +37,7 @@ export type AuditAction =
   | "device.refused"
   | "device.revoked"
   | "sms.sent"
+  | "email.sent"
   | "sms.blast"
   | "sms.campaign"
   | "sms.test"
