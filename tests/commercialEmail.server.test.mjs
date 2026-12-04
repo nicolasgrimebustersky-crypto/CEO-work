@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { register } from "node:module";
 import { fakeServiceAccountB64 } from "./helpers/fakeServiceAccount.mjs";
+
+register("./helpers/serverAuthLoader.mjs", import.meta.url);
 
 assert.ok(process.env.FIRESTORE_EMULATOR_HOST, "Run only against the Firestore emulator; this test writes drafts and customers.");
 process.env.FIREBASE_SERVICE_ACCOUNT_KEY = fakeServiceAccountB64("demo-grimebusters-views");
