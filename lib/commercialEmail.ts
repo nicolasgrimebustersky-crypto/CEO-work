@@ -1,5 +1,5 @@
-export const COMMERCIAL_EMAIL_SENDER = "solidacreexteriors@gmail.com";
-export const COMMERCIAL_EMAIL_SIGNATURE = "Solid Acre Exteriors\nsolidacreexteriors@gmail.com";
+export const COMMERCIAL_EMAIL_SENDER = "solidacreexteriorsllc@gmail.com";
+export const COMMERCIAL_EMAIL_SIGNATURE = "Solid Acre Exteriors\nsolidacreexteriorsllc@gmail.com";
 
 export const EMAIL_TEMPLATES = [
   { id: "introduction", label: "Commercial introduction" },

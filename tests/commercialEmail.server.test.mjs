@@ -130,7 +130,7 @@ describe("commercial email safeguards", () => {
     const subject = "Seasonal care — café 🌳 ".repeat(6);
     const body = "Hello 🌳\n\nSolid Acre Exteriors";
     const mime = Buffer.from(buildCommercialMime("client@example.com", subject, body, "safe-id"), "base64url").toString("utf8");
-    assert.match(mime, /From: Solid Acre Exteriors <solidacreexteriors@gmail.com>/);
+    assert.match(mime, /From: Solid Acre Exteriors <solidacreexteriorsllc@gmail.com>/);
     const [headers, encoded] = mime.split("\r\n\r\n");
     assert.equal(Buffer.from(encoded.replaceAll("\r\n", ""), "base64").toString("utf8"), body);
     const encodedSubject = headers.slice(headers.indexOf("Subject: ") + 9, headers.indexOf("\r\nMessage-ID:"));
