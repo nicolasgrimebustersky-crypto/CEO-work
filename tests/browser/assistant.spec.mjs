@@ -78,11 +78,12 @@ test("receipt photo reads vendor, total and date locally, then saves proof on th
   const uploads = [];
   const origin = new URL(page.url()).origin;
   context.on("request", (request) => {
-    if (request.method() !== "GET" || request.url().includes("/api/assistant")) uploads.push(request.url());
+    const { pathname } = new URL(request.url());
+    if (request.method() !== "GET" || pathname.startsWith("/api/assistant")) uploads.push(request.url());
   });
   const engine = page.waitForResponse((reply) => reply.url() === `${origin}/receipt-ocr/worker.min.js` && reply.ok());
   const sheet = await scanAndReview(page);
-  await engine;
+  expect(await (await engine).headerValue("content-security-policy")).toContain("connect-src 'self'");
   await expect(sheet.getByRole("textbox", { name: "Amount" })).toHaveValue("45.05");
   await expect(sheet.getByRole("textbox", { name: "Where" })).toHaveValue(/river hardware/i);
   await expect(sheet.getByLabel("Date paid")).toHaveValue("2026-12-04");
