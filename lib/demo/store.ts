@@ -8,6 +8,7 @@ import {
   demoDocuments,
   demoJobs,
   demoNotifications,
+  demoPayRuns,
   demoKnockRoutes,
   demoServices,
   demoTerritories,
@@ -68,6 +69,7 @@ function seed(): void {
   seedTable(COLLECTIONS.quotes, demoQuotes as unknown as DemoRow[]);
   seedTable(COLLECTIONS.notifications, demoNotifications as unknown as DemoRow[]);
   seedTable(COLLECTIONS.documents, demoDocuments as unknown as DemoRow[]);
+  seedTable(COLLECTIONS.payRuns, demoPayRuns.map((run) => ({ ...run })));
   seedTable(COLLECTIONS.services, demoServices as unknown as DemoRow[]);
   seedTable(COLLECTIONS.knockRoutes, demoKnockRoutes as unknown as DemoRow[]);
   seedTable(COLLECTIONS.territories, demoTerritories as unknown as DemoRow[]);

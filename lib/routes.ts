@@ -19,6 +19,7 @@ export const routes = {
   customer: (customerId: string) => `/customers/detail?id=${encodeURIComponent(customerId)}`,
   invoices: "/invoices",
   messages: "/messages",
+  messageThread: (customerId: string) => `/messages?customer=${encodeURIComponent(customerId)}`,
   emails: "/emails",
   customerEmail: (customerId: string) => `/emails?customer=${encodeURIComponent(customerId)}`,
   services: "/services",

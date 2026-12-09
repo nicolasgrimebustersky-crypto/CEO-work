@@ -23,7 +23,7 @@ export const ASSISTANT_DESTINATIONS = [
   { id: "chat", label: "Team chat", href: routes.chat, aliases: ["crew chat", "team conversation"] },
   { id: "automations", label: "Automations", href: routes.automations, aliases: ["rules", "workflows"] },
   { id: "services", label: "Services", href: routes.services, aliases: ["price book", "pricing", "service catalog"] },
-  { id: "equipment", label: "Equipment", href: routes.equipment, aliases: ["maintenance", "tools", "truck service"] },
+  { id: "equipment", label: "Equipment", href: routes.equipment, aliases: ["maintenance", "equipment maintenance", "tools", "truck service"] },
   { id: "search", label: "Search", href: routes.search, aliases: ["global search"] },
   { id: "account", label: "Account", href: routes.account, aliases: ["settings", "profile", "preferences"] },
   { id: "privacy", label: "Privacy", href: routes.privacy, aliases: ["privacy policy"] },
@@ -37,6 +37,11 @@ export type AssistantCommand =
   | { kind: "jobs"; day: "today" | "tomorrow" }
   | { kind: "followups"; filter: "open" | "due" | "overdue" }
   | { kind: "balance" }
+  | { kind: "receipt" | "needs_reply" }
+  | { kind: "open_estimates"; viewed: "any" | "opened" | "unopened" }
+  | { kind: "unpaid_invoices"; overdue: boolean }
+  | { kind: "document_status"; number: string; documentKind: "invoice" | "estimate" }
+  | { kind: "pay_status"; person: string; week: "last" | "this"; dateBasis: "payment" | "work"; hours?: number }
   | { kind: "new_task"; title: string; day: "today" | "tomorrow" }
   | { kind: "finish_task"; query: string }
   | { kind: "new_client" }
@@ -83,11 +88,32 @@ export function validAssistantWords(value: unknown): value is string[] {
 export function parseAssistantCommand(request: string): AssistantCommand | null {
   const input = request.trim().replace(/^(?:please\s+|can you\s+|could you\s+)+/i, "");
   const normalized = words(input);
+  const statement = normalized.replace(/\bupaid\b/g, "unpaid").replace(/\brecipts?\b/g, "receipt");
   if (/^(?:help|what can you do|show commands)$/.test(normalized)) return { kind: "help" };
-  if (/^(?:what(?:s| is) (?:on )?(?:my )?(?:schedule|calendar)|(?:(?:show|list) (?:me )?)?(?:my )?(?:(?:today|tomorrow)s? )?jobs)(?: (?:today|tomorrow))?$/.test(normalized) && /\b(?:todays?|tomorrows?|schedule|calendar)\b/.test(normalized)) {
+  if (/^(?:(?:show|list|check)(?: me)? |(?:which|what) |(?:do we|do i) have |are there )?(?:(?:my|our|any|the) )?(?:(?:open|pending|outstanding|unopened) (?:estimates|quotes)|(?:estimates|quotes) (?:(?:are|that are|havent been) )?(?:still )?(?:open|pending|unopened|on opened|opened|awaiting (?:a )?(?:response|approval)))$/.test(statement)) {
+    const viewed = /\b(?:unopened|on opened|havent been opened)\b/.test(statement)
+      ? "unopened" : /\bopened\b/.test(statement) ? "opened" : "any";
+    return { kind: "open_estimates", viewed };
+  }
+  if (/^(?:(?:show|list|check)(?: me)? |(?:which|what) |(?:do we|do i) have |are there )?(?:(?:my|our|any|the) )?(?:(?:unpaid|open|overdue) invoices|invoices (?:(?:are|that are) )?(?:still )?unpaid)$/.test(statement)) {
+    return { kind: "unpaid_invoices", overdue: statement.includes("overdue") };
+  }
+  if (/^(?:(?:log|scan|attach|upload|save|record|add) (?:this |a |an |the |my )?(?:receipt|expense (?:photo|image))(?: (?:in|to|under|as|for) (?:the |an? )?expenses?)?|(?:this |my |the )?receipt)$/.test(statement)) return { kind: "receipt" };
+  if (/^(?:who (?:needs a reply|do i need to reply to)|(?:which |what |show(?: me)? |list )?(?:messages|texts|conversations) (?:still )?(?:need(?:s)? (?:a )?repl(?:y|ies)|are waiting for (?:a )?reply)|(?:show(?: me)? )?(?:my )?unanswered (?:messages|texts))$/.test(statement)) return { kind: "needs_reply" };
+
+  const pay = /^(?:did (?:i|we) pay (.+?)|was (.+?) paid|has (.+?) been paid|check (?:the )?(?:pay|payment) for (.+?))\s+(?:(for)\s+)?(last|this) week(?:\s+for\s+(?:(?:his|her|their|the)\s+)?(\d+(?:\.\d{1,2})?)\s*(?:hours?|hrs?))?[?!.]*$/i.exec(input);
+  if (pay) {
+    const [, direct, passive, completed, check, forWork, week, hours] = pay;
+    return { kind: "pay_status", person: (direct ?? passive ?? completed ?? check).trim(), week: week.toLowerCase() === "last" ? "last" : "this", dateBasis: forWork ? "work" : "payment", ...(hours ? { hours: Number(hours) } : {}) };
+  }
+  const document = /^(?:(?:what(?:['’]s| is) the )?status (?:of|for) |check |(?:is|was) |(?:has) )(?:the )?(invoice|estimate|quote)\s+#?([\w-]{1,30})(?: been)?(?: (?:paid|accepted|opened|sent|approved))?[?!.]*$/i.exec(input);
+  if (document) {
+    return { kind: "document_status", number: document[2], documentKind: document[1].toLowerCase() === "invoice" ? "invoice" : "estimate" };
+  }
+  if (/^(?:(?:what(?:s| is) (?:on )?(?:my )?(?:schedule|calendar)|(?:(?:show|list) (?:me )?|(?:what|which) )?(?:my |our )?(?:(?:today|tomorrow)s? )?(?:jobs|appointments|visits)(?: (?:do (?:i|we) have|are scheduled))?)(?: (?:for )?(?:today|tomorrow))?|what (?:do i|do we) have (?:scheduled )?(?:today|tomorrow))$/.test(normalized) && /\b(?:todays?|tomorrows?|schedule|calendar)\b/.test(normalized)) {
     return { kind: "jobs", day: normalized.includes("tomorrow") ? "tomorrow" : "today" };
   }
-  if (/^(?:(?:show|list|what are) )?(?:my )?(?:open|due|overdue) (?:follow ups|followups|tasks|reminders)$/.test(normalized)) {
+  if (/^(?:(?:show|list)(?: me)? |what are |what |which )?(?:my )?(?:(?:open|due|overdue) (?:follow ups|followups|tasks|reminders)|(?:follow ups|followups|tasks|reminders) (?:are )?(?:due(?: today)?|overdue|still open))$/.test(normalized)) {
     return { kind: "followups", filter: normalized.includes("overdue") ? "overdue" : normalized.includes("due") ? "due" : "open" };
   }
   if (/^(?:how much (?:am i|are we) owed|(?:show )?(?:my )?(?:outstanding invoices|outstanding balance|money owed))$/.test(normalized)) {

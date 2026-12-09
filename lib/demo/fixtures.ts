@@ -1,5 +1,8 @@
 import { Timestamp } from "firebase/firestore";
+import { addDays, startOfWeek } from "date-fns";
 
+import { dateKey } from "@/lib/crewPay";
+import type { StoredPayRun } from "@/lib/db/crewPay";
 import { DEFAULT_ORG_ID } from "@/lib/org";
 import type { AppNotification } from "@/lib/db/notifications";
 import type { SavedService } from "@/lib/db/services";
@@ -37,6 +40,7 @@ export const DEMO_NICK = "demo-nick";
 export const DEMO_DANA = "demo-dana";
 
 const now = Date.now();
+const currentMonday = startOfWeek(new Date(now), { weekStartsOn: 1 });
 const ago = (days: number) => Timestamp.fromMillis(now - days * 86_400_000);
 const hoursAgo = (hours: number) => Timestamp.fromMillis(now - hours * 3_600_000);
 
@@ -97,7 +101,29 @@ export const demoUsers: AppUser[] = ([
     quietHours: true,
     hiddenMenu: [],
   },
+  {
+    uid: "demo-alex",
+    displayName: "Alex",
+    role: "crew",
+    phone: "",
+    currentLat: null,
+    currentLng: null,
+    lastLocationUpdate: null,
+    isActive: true,
+    color: null,
+    mutedNotifications: [],
+    quietHours: true,
+    hiddenMenu: [],
+  },
 ] as AppUser[]).map((item) => ({ ...item, orgId: DEFAULT_ORG_ID }));
+
+export const demoPayRuns: StoredPayRun[] = [{
+  id: "demo-alex-pay", uid: "demo-alex", name: "Alex",
+  periodStart: dateKey(addDays(currentMonday, -7)), periodEnd: dateKey(currentMonday),
+  paidOn: dateKey(addDays(currentMonday, -3)), hours: 10, jobs: 2,
+  basis: "hourly", rate: 20, gross: 200, classification: "1099", method: "check",
+  notes: "Demo payroll record", createdByName: "Nick",
+}];
 
 function note(
   text: string,
@@ -120,6 +146,7 @@ interface Seed {
   id: string;
   first: string;
   last: string;
+  email?: string;
   address: string;
   lat: number;
   lng: number;
@@ -427,6 +454,7 @@ const seeds: Seed[] = [
     id: "d-brookfield",
     first: "Alicia",
     last: "Reyes",
+    email: "alicia.reyes@example.test",
     address: "2200 Brookfield Commons Dr, Louisville, KY 40245",
     lat: 38.2896,
     lng: -85.5134,
@@ -479,7 +507,7 @@ export const demoCustomers: Customer[] = seeds.map((s) => ({
   firstName: s.first,
   lastName: s.last,
   phone: "5025550100",
-  email: "",
+  email: s.email ?? "",
   address: s.address,
   lat: s.lat,
   lng: s.lng,
@@ -665,6 +693,7 @@ function demoDoc(
   serviceType: Customer["serviceTypes"][number],
   lineItems: LineItem[],
   options: {
+    unopened?: boolean;
     discount?: number;
     issuedDaysAgo: number;
     dueInDays?: number;
@@ -689,9 +718,9 @@ function demoDoc(
     // fixture dates are anchored to run time, so a hardcoded open time
     // eventually read as the customer having opened the quote days before it
     // was issued.
-    firstViewedAt: status === "sent" ? ago(2) : null,
-    lastViewedAt: status === "sent" ? ago(2) : null,
-    viewCount: status === "sent" ? 1 : 0,
+    firstViewedAt: status === "sent" && !options.unopened ? ago(2) : null,
+    lastViewedAt: status === "sent" && !options.unopened ? ago(2) : null,
+    viewCount: status === "sent" && !options.unopened ? 1 : 0,
     customerId,
     customerName,
     serviceType,
@@ -1120,7 +1149,7 @@ export const demoDocuments: BusinessDocument[] = ([
     "Joan McAbee",
     "pressure_washing",
     [line("dd-11-a", "Fence wash", "Both sides, 180 feet.", 1, 400)],
-    { issuedDaysAgo: 2, dueInDays: 30 },
+    { issuedDaysAgo: 2, dueInDays: 30, unopened: true },
   ),
 ] as BusinessDocument[]).map((item) => ({ ...item, orgId: DEFAULT_ORG_ID }));
 

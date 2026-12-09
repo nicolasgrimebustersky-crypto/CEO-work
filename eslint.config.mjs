@@ -16,6 +16,8 @@ const eslintConfig = [
       "public/workbox-*.js",
       "public/fallback-*.js",
       "public/swe-worker-*.js",
+      // Copied from pinned OCR packages by predev/prebuild.
+      "public/receipt-ocr/**",
     ],
   },
   ...compat.extends("next/core-web-vitals", "next/typescript"),

@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { normalizeShortcut, type AssistantChange, type AssistantDecision } from "@/lib/assistantProfile";
+import { parseAssistantCommand } from "@/lib/crmAssistant";
 import { isDemoMode } from "@/lib/demo/enabled";
+import { RECEIPT_IMAGE_TYPES, receiptImageProblem } from "@/lib/receiptScan";
 import { AssistantHistory, AssistantSettings } from "./AssistantSettings";
 import { useAssistantProfile } from "./useAssistantProfile";
 import {
@@ -52,7 +54,7 @@ type DictationWindow = Window & {
   webkitSpeechRecognition?: DictationConstructor;
 };
 
-const EXAMPLES = ["Show jobs today", "My open follow-ups", "Schedule a job", "What can you do?"];
+const EXAMPLES = ["Show jobs today", "Open estimates", "Unpaid invoices", "Who needs a reply?"];
 const CHOICE = "flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm font-bold text-ink transition hover:border-accent/60 focus-visible:outline-2 focus-visible:outline-accent";
 const ICON_BUTTON = "flex size-11 shrink-0 items-center justify-center rounded-xl border border-line text-lg text-ink transition hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 const PANELS = ["Chat", "Settings", "History"] as const;
@@ -86,12 +88,16 @@ export function CrmAssistant() {
   const assistant = useCrmAssistant(personalization.profile);
   const dialog = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const receiptInput = useRef<HTMLInputElement>(null);
   const createRef = useRef<HTMLButtonElement>(null);
   const recognition = useRef<Dictation | null>(null);
   const activeRequest = useRef<AbortController | null>(null);
   const working = useRef(false);
   const endOfThread = useRef<HTMLDivElement>(null);
   const [input, setInput] = useState("");
+  const [image, setImage] = useState<File | null>(null);
+  const [receiptReview, setReceiptReview] = useState<Extract<AssistantOverlay, { kind: "new_expense" }> | null>(null);
+  const [scanning, setScanning] = useState(false);
   const [history, setHistory] = useState<Array<{ request: string; answer: AssistantReply }>>([]);
   const [busy, setBusy] = useState(false);
   const [dictating, setDictating] = useState(false);
@@ -135,6 +141,8 @@ export function CrmAssistant() {
     setReview(null);
     setActionError("");
     setVoiceStatus("");
+    setImage(null);
+    setReceiptReview(null);
     createRef.current?.focus();
   }
 
@@ -227,7 +235,7 @@ export function CrmAssistant() {
   }
 
   async function ask(phrase: string, speakReply = voiceChat || personalization.profile.spokenReplies) {
-    const request = phrase.trim();
+    const request = phrase.trim() || (image ? "Scan receipt" : "");
     if (!request || working.current || recognition.current) return;
     const choiceMatch = /^(?:choose|select|open) (?:the |option )?(first|second|third|fourth|fifth|sixth|seventh|eighth|[1-8])(?: option)?$/.exec(normalizeShortcut(request));
     if (choiceMatch) {
@@ -256,7 +264,21 @@ export function CrmAssistant() {
     setActionError("");
     setVoiceStatus("");
     try {
-      const answer = await assistant.reply(request, controller.signal);
+      let answer: AssistantReply;
+      if (image && parseAssistantCommand(request)?.kind === "receipt") {
+        setScanning(true);
+        const { scanReceiptOnDevice } = await import("@/lib/scanReceiptOnDevice");
+        const suggestions = await scanReceiptOnDevice(image, controller.signal).catch(() => ({}));
+        if (controller.signal.aborted) return;
+        const hasDetails = Object.values(suggestions).some(Boolean);
+        setReceiptReview({ kind: "new_expense", receipt: { file: image, suggestions } });
+        setImage(null);
+        answer = { text: hasDetails
+          ? "I read some details from the receipt. Check them and choose a category before saving."
+          : "The photo is ready to attach. Enter the expense details in the review form." };
+      } else {
+        answer = await assistant.reply(request, controller.signal);
+      }
       if (!controller.signal.aborted) {
         setHistory((previous) => [...previous.slice(-14), { request, answer }]);
         if (speakReply) {
@@ -270,6 +292,7 @@ export function CrmAssistant() {
       activeRequest.current = null;
       working.current = false;
       setBusy(false);
+      setScanning(false);
     }
   }
 
@@ -285,6 +308,7 @@ export function CrmAssistant() {
 
   function takeChoice(choice: AssistantChoice) {
     if (choice.change) void prepare(choice.change);
+    else if (choice.attachReceipt) receiptInput.current?.click();
     else if (choice.overlay) openOverlay(choice.overlay);
     else if (choice.href) {
       dialog.current?.close();
@@ -458,7 +482,7 @@ export function CrmAssistant() {
               </div>
             </div>
           ))}
-          {busy && <p role="status" className="text-sm font-semibold text-muted">Working…</p>}
+          {busy && <p role="status" className="text-sm font-semibold text-muted">{scanning ? "Reading receipt on this device…" : "Working…"}</p>}
           {actionError && <p role="alert" className="rounded-xl border border-danger/50 bg-surface p-3 text-sm text-ink">{actionError}</p>}
           <div ref={endOfThread} />
         </div>
@@ -474,7 +498,30 @@ export function CrmAssistant() {
         )}
 
         <form onSubmit={submit} className="shrink-0 border-t border-line bg-surface px-3 pt-3 pb-[max(.75rem,env(safe-area-inset-bottom))]">
+          {receiptReview && <div className="mb-2 flex gap-2">
+            <button type="button" disabled={busy} className={CHOICE} onClick={() => openOverlay(receiptReview)}>Review expense</button>
+            <button type="button" disabled={busy} className="shrink-0 px-2 text-sm font-bold text-muted" onClick={() => setReceiptReview(null)}>Discard</button>
+          </div>}
+          {image && <div className="mb-2 flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-2 text-sm">
+            <span className="min-w-0 flex-1 truncate font-semibold">{image.name}</span>
+            <button type="button" disabled={busy} className="min-h-8 font-bold text-muted" onClick={() => setImage(null)}>Remove photo</button>
+          </div>}
+          <input ref={receiptInput} type="file" accept={RECEIPT_IMAGE_TYPES.join(",")} hidden onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            const problem = receiptImageProblem(file);
+            if (problem) { setActionError(problem); return; }
+            setActionError("");
+            setImage(file);
+            setReceiptReview(null);
+          }} />
           <div className="flex items-end gap-2">
+            <button type="button" className={ICON_BUTTON} aria-label="Attach image" title="Attach a receipt photo" disabled={busy || dictating} onClick={() => receiptInput.current?.click()}>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m20 11-8.5 8.5a4 4 0 0 1-5.7-5.7l9-9a2.5 2.5 0 0 1 3.5 3.5l-8.8 8.8a1 1 0 0 1-1.4-1.4l8-8" />
+              </svg>
+            </button>
             <button type="button" className={`${ICON_BUTTON} ${dictating ? "border-accent bg-accent/15" : ""}`} aria-label={dictating ? "Stop dictation" : "Dictate"} aria-pressed={dictating} disabled={busy || preparingVoice} onClick={() => void toggleVoice()}>
               <MicIcon />
             </button>
@@ -491,17 +538,17 @@ export function CrmAssistant() {
               rows={2}
               maxLength={1600}
               aria-label="Ask the CRM assistant"
-              placeholder="Ask or dictate a command…"
+              placeholder={image ? "Scan receipt or ask a question…" : "Ask or dictate a command…"}
               className="min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-line bg-surface-2 px-3 py-2 text-base text-ink placeholder:text-muted focus:border-accent focus:outline-none"
             />
-            <button type="submit" disabled={busy || !input.trim() || dictating} className="min-h-11 shrink-0 rounded-xl bg-cyan-300 px-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-200 disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Send</button>
+            <button type="submit" disabled={busy || (!input.trim() && !image) || dictating} className="min-h-11 shrink-0 rounded-xl bg-cyan-300 px-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-200 disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">{image && !input.trim() ? "Scan" : "Send"}</button>
           </div>
           {voiceStatus ? <p role="status" className="mt-2 text-xs text-muted">{voiceStatus}</p> : null}
         </form></>}
       </dialog>
 
       {overlay?.kind === "new_client" && <NewCustomerSheet open onClose={dismissOverlay} />}
-      {overlay?.kind === "new_expense" && <ExpenseSheet open expense={null} assets={EMPTY_ASSETS} onClose={dismissOverlay} />}
+      {overlay?.kind === "new_expense" && <ExpenseSheet open expense={null} initialReceipt={overlay.receipt} assets={EMPTY_ASSETS} onClose={dismissOverlay} />}
       {overlay?.kind === "job" && (!overlay.jobId || overlayJob) && <JobSheet open job={overlayJob ?? null} customerId={overlay.customerId} sendCustomerNoticeOnSave={false} onClose={dismissOverlay} />}
       {overlay?.kind === "payment" && overlayInvoice && <PaymentSheet open document={overlayInvoice} onClose={dismissOverlay} />}
       {overlay?.kind === "text" && overlayCustomer && <SendTextSheet open customer={overlayCustomer} initialBody={overlay.body} onClose={dismissOverlay} />}

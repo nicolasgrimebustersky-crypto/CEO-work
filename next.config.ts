@@ -142,6 +142,10 @@ const nextConfig: NextConfig = {
     return [
       { source: "/:path*", headers: SECURITY_HEADERS },
       {
+        source: "/receipt-ocr/worker.min.js",
+        headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'" }],
+      },
+      {
         // API responses must never be cached by a proxy or the worker.
         source: "/api/:path*",
         headers: [
@@ -176,6 +180,7 @@ const withPWA = withPWAInit({
   disable: process.env.NODE_ENV === "development",
   reloadOnOnline: false,
   cacheOnFrontEndNav: true,
+  publicExcludes: ["!noprecache/**/*", "!receipt-ocr/**/*"],
   fallbacks: { document: "/offline" },
   extendDefaultRuntimeCaching: false,
   workboxOptions: {
@@ -213,7 +218,7 @@ const withPWA = withPWAInit({
     {
       // Job photos out of Firebase Storage — worth keeping for the before/after
       // comparison on a job you are standing in front of.
-      urlPattern: /^https:\/\/firebasestorage\.googleapis\.com\/.*/i,
+      urlPattern: /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/[^/]+\/o\/jobs%2F/i,
       handler: "CacheFirst",
       options: {
         cacheName: "gb-job-photos",

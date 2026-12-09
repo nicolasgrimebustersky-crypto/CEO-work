@@ -4,6 +4,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocsFromServer,
   onSnapshot,
   query,
   serverTimestamp,
@@ -270,21 +271,37 @@ export function toPayRun(id: string, data: DocumentData): StoredPayRun {
 const newestRuns = (items: StoredPayRun[]) =>
   [...items].sort((a, b) => b.periodStart.localeCompare(a.periodStart) || a.name.localeCompare(b.name));
 
+type PayViewer = { uid: string; isOwner: boolean };
+
+function payRunsQuery(viewer: PayViewer) {
+  const base = collection(getDb(), RUNS);
+  return viewer.isOwner ? query(base) : query(base, where("uid", "==", viewer.uid));
+}
+
+function visibleDemoRuns(rows: Record<string, unknown>[], viewer: PayViewer) {
+  return newestRuns(rows.map((row) => toPayRun(String(row.id), row)).filter((run) => viewer.isOwner || run.uid === viewer.uid));
+}
+
+/** A negative answer about payment requires a fresh read of the ledger. */
+export async function getPayRuns(viewer: PayViewer): Promise<StoredPayRun[]> {
+  if (isDemoMode) return visibleDemoRuns(demo.rows(RUNS), viewer);
+  const snapshot = await getDocsFromServer(payRunsQuery(viewer));
+  return newestRuns(snapshot.docs.map((entry) => toPayRun(entry.id, entry.data())));
+}
+
 /** The owner sees everyone's pay; anyone else their own. */
 export function subscribePayRuns(
-  viewer: { uid: string; isOwner: boolean },
+  viewer: PayViewer,
   onChange: (runs: StoredPayRun[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
   if (isDemoMode) {
     return demo.subscribe<Record<string, unknown>>(RUNS, (rows) =>
-      onChange(newestRuns(rows.map((r) => toPayRun(String(r.id), r)).filter((r) => viewer.isOwner || r.uid === viewer.uid))),
+      onChange(visibleDemoRuns(rows, viewer)),
     );
   }
-  const base = collection(getDb(), RUNS);
-  const q = viewer.isOwner ? query(base) : query(base, where("uid", "==", viewer.uid));
   return onSnapshot(
-    q,
+    payRunsQuery(viewer),
     (snap) => onChange(newestRuns(snap.docs.map((d) => toPayRun(d.id, d.data())))),
     (error) => onError?.(error),
   );

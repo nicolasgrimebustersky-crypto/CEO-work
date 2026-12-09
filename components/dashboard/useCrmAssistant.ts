@@ -11,6 +11,7 @@ import { useTasks } from "@/components/providers/TasksProvider";
 import { useTeam } from "@/components/providers/TeamProvider";
 import { apiUrl } from "@/lib/apiBase";
 import { normalizeShortcut, type AssistantChange, type AssistantProfile } from "@/lib/assistantProfile";
+import { documentStatusReply, numberedDocumentReply, payStatusReply, replyQueue } from "@/lib/assistantRecords";
 import {
   ASSISTANT_DESTINATIONS,
   assistantPublicWords,
@@ -21,12 +22,15 @@ import {
   type AssistantDestination,
 } from "@/lib/crmAssistant";
 import { addNote } from "@/lib/db/customers";
+import { getPayRuns } from "@/lib/db/crewPay";
+import { usePaySchedule } from "@/lib/db/settings";
 import { createTask, setTaskDone } from "@/lib/db/tasks";
 import { isDemoMode } from "@/lib/demo/enabled";
 import { isOutstanding } from "@/lib/documents";
 import { getFirebaseAuth } from "@/lib/firebase";
 import { customerName, formatMoneyExact } from "@/lib/format";
 import { routes } from "@/lib/routes";
+import type { ReceiptDraft } from "@/lib/receiptScan";
 import { normalize, search } from "@/lib/search";
 import { buildSearchIndex, customerRecord, documentRecord } from "@/lib/searchRecords";
 import { servicesLabel } from "@/lib/serviceText";
@@ -34,7 +38,7 @@ import { MAX_TITLE, daysUntil, presetDue } from "@/lib/tasks";
 
 export type AssistantOverlay =
   | { kind: "new_client" }
-  | { kind: "new_expense" }
+  | { kind: "new_expense"; receipt?: ReceiptDraft }
   | { kind: "job"; jobId?: string; customerId?: string }
   | { kind: "payment"; documentId: string }
   | { kind: "text"; customerId: string; body: string }
@@ -46,6 +50,7 @@ export interface AssistantChoice {
   href?: string;
   overlay?: AssistantOverlay;
   change?: AssistantChange;
+  attachReceipt?: true;
 }
 
 export interface AssistantReply {
@@ -73,13 +78,14 @@ async function routeWithGemini(phrase: string, signal: AbortSignal) {
 }
 
 export function useCrmAssistant(profile: AssistantProfile) {
-  const { customers, byId: customersById, loading: customersLoading } = useCustomers();
+  const { customers, byId: customersById, loading: customersLoading, error: customersError } = useCustomers();
   const { documents, byId: documentsById, outstanding, loading: documentsLoading, error: documentsError } = useDocuments();
   const { jobs, byId: jobsById, loading: jobsLoading, error: jobsError } = useJobs();
   const { services } = useServices();
   const { routes: knockRoutes } = useKnockRoutes();
   const { tasks, byId: tasksById, loading: tasksLoading, error: tasksError } = useTasks();
-  const { isAdmin, author } = useTeam();
+  const { isAdmin, author, users, error: teamError } = useTeam();
+  const paySchedule = usePaySchedule();
 
   const clientIndex = useMemo(() => customers.map(customerRecord), [customers]);
   const visibleJobs = useMemo(() => isAdmin ? jobs : jobs.filter((job) => job.assignedTo.includes(author?.uid ?? "")), [jobs, isAdmin, author?.uid]);
@@ -90,6 +96,7 @@ export function useCrmAssistant(profile: AssistantProfile) {
   }
 
   function searchRecords(query: string): AssistantReply {
+    if (customersError || jobsError || (isAdmin && documentsError)) return { text: "Some CRM records couldn’t be loaded. Try again in a moment." };
     if (customersLoading || jobsLoading || (isAdmin && documentsLoading)) return { text: "CRM records are still loading. Try again in a moment." };
     // Use the same search scorer as global Search. Apply the dashboard's
     // money and job visibility before building the assistant's result set.
@@ -103,6 +110,7 @@ export function useCrmAssistant(profile: AssistantProfile) {
   }
 
   function clientChoices(command: Extract<AssistantCommand, { query: string }>): AssistantReply {
+    if (customersError) return { text: customersError };
     if (customersLoading) return { text: "Clients are still loading. Try again in a moment." };
     if (command.kind === "email" && !isAdmin) return { text: "Commercial email is available to the owner account." };
     const clients = command.query
@@ -155,7 +163,7 @@ export function useCrmAssistant(profile: AssistantProfile) {
     };
   }
 
-  function localReply(command: AssistantCommand): AssistantReply {
+  async function localReply(command: AssistantCommand): Promise<AssistantReply> {
     switch (command.kind) {
       case "open": return destinationReply(command.destination);
       case "search": return searchRecords(command.query);
@@ -207,6 +215,41 @@ export function useCrmAssistant(profile: AssistantProfile) {
         if (!isAdmin) return { text: "The business balance is available to the owner account." };
         if (documentsLoading || documentsError) return { text: documentsError ?? "Invoices are still loading." };
         return { text: `${formatMoneyExact(outstanding)} is outstanding across open invoices.`, choices: [{ label: "Open invoices", href: routes.invoices }] };
+      case "open_estimates":
+      case "unpaid_invoices":
+      case "document_status":
+        if (!isAdmin) return { text: "Business-wide estimates and invoice balances are available to the owner account." };
+        if (documentsLoading || documentsError) return { text: documentsError ?? "Estimates and invoices are still loading." };
+        return command.kind === "document_status" ? numberedDocumentReply(command, documents) : documentStatusReply(command, documents);
+      case "pay_status": {
+        if (!author) return { text: "Sign in to check crew pay." };
+        const viewer = { ...author, isOwner: isAdmin };
+        if (!isAdmin && !/^(?:i|me|myself)$/.test(normalize(command.person)) && normalize(command.person) !== normalize(author.displayName)) {
+          return payStatusReply(command, [], [], viewer);
+        }
+        if (isAdmin && teamError) return { text: teamError };
+        try {
+          const runs = await getPayRuns(viewer);
+          const start = paySchedule.frequency === "weekly" || paySchedule.frequency === "biweekly" ? paySchedule.startsOn : 0;
+          return payStatusReply(command, users, runs, viewer, new Date(), start);
+        } catch {
+          return { text: "I couldn’t verify the pay ledger. Try again when Crew pay is available.", choices: [{ label: "Open Crew pay", href: routes.crewPay }] };
+        }
+      }
+      case "needs_reply": {
+        if (customersLoading || customersError) return { text: customersError ?? "Messages are still loading." };
+        const threads = replyQueue(customers);
+        return {
+          text: threads.length ? `${threads.length} ${threads.length === 1 ? "conversation needs" : "conversations need"} a reply.` : "No conversations are in Needs reply.",
+          choices: [
+            ...threads.slice(0, 10).flatMap(({ customerId }) => {
+              const customer = customersById.get(customerId);
+              return customer ? [{ label: customerName(customer), href: routes.messageThread(customerId) }] : [];
+            }),
+            { label: "Open Needs reply", href: routes.messages },
+          ],
+        };
+      }
       case "payment": {
         if (!isAdmin) return { text: "Use the Money screen to review the invoices you can access.", choices: [{ label: "Open Money", href: routes.invoices }] };
         if (documentsLoading || documentsError) return { text: documentsError ?? "Invoices are still loading." };
@@ -222,6 +265,8 @@ export function useCrmAssistant(profile: AssistantProfile) {
         return { text: "Open a new client form.", choices: [{ label: "Add client", overlay: { kind: "new_client" } }] };
       case "new_expense":
         return { text: "Review an expense you already paid and attach a receipt if you have one.", choices: [{ label: "Record expense", overlay: { kind: "new_expense" } }] };
+      case "receipt":
+        return { text: "Attach a receipt photo. I’ll read it on this device and prepare an expense for you to review.", choices: [{ label: "Attach receipt photo", attachReceipt: true }] };
       case "new_route":
         return { text: "Start building a route.", choices: [{ label: "New route", href: routes.newKnockRoute }] };
       case "new_chat":
@@ -244,7 +289,7 @@ export function useCrmAssistant(profile: AssistantProfile) {
       }
       case "help":
         return {
-          text: "Open any CRM section, find records, see jobs or balances, create follow-ups, add notes, or start client, job, estimate, invoice, email and text workflows.",
+          text: "Find records, check jobs, estimates, unpaid invoices, crew pay and replies, or attach a receipt. You can also prepare follow-ups, notes and CRM forms.",
           choices: ASSISTANT_DESTINATIONS.filter((destination) => canOpenDestination(destination, isAdmin))
             .map(({ label, href }) => ({ label, href })),
         };
