@@ -8,6 +8,7 @@
  * bytes are swapped.
  */
 import type { AppNotification } from "@/lib/db/notifications";
+import type { StoredPayRun } from "@/lib/db/crewPay";
 import type { SavedService } from "@/lib/db/services";
 import type { BusinessDocument } from "@/lib/documents";
 import type {
@@ -17,6 +18,9 @@ import type {
   KnockRoute,
   Quote,
   Territory,
+  Task,
+  ChatMessage,
+  Conversation,
 } from "@/lib/types";
 
 export const DEMO_NICK = "demo-nick";
@@ -31,3 +35,7 @@ export const demoDocuments: BusinessDocument[] = [];
 export const demoServices: SavedService[] = [];
 export const demoKnockRoutes: KnockRoute[] = [];
 export const demoTerritories: Territory[] = [];
+export const demoTasks: Task[] = [];
+export const demoConversations: Conversation[] = [];
+export const demoChatMessages: ChatMessage[] = [];
+export const demoPayRuns: StoredPayRun[] = [];

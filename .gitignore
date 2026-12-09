@@ -13,6 +13,8 @@ __pycache__/
 
 # testing
 /coverage
+/test-results/
+/playwright-report/
 
 # next.js
 /.next/
@@ -46,6 +48,7 @@ yarn-error.log*
 /public/sw.js
 /public/sw.js.map
 /public/workbox-*.js
+/public/receipt-ocr/
 /public/workbox-*.js.map
 /public/fallback-*.js
 /public/swe-worker-*.js

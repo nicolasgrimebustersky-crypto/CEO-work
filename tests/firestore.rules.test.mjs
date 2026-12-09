@@ -3216,7 +3216,7 @@ describe("scheduling an estimate whose stored shape is invalid", () => {
 
 /* Gmail credentials, OAuth state, and email drafts are server-only. */
 describe("commercial email private storage", () => {
-  for (const name of ["privateGmailConnections", "privateGmailOAuthStates", "privateEmailDrafts"]) {
+  for (const name of ["privateGmailConnections", "privateGmailOAuthStates", "privateEmailDrafts", "privateAssistantProfiles"]) {
     test(`${name} denies direct client reads and writes, including the owner`, async () => {
       await testEnv.withSecurityRulesDisabled(async (ctx) => {
         await setDoc(doc(ctx.firestore(), name, "secret"), { orgId: ORG_ID, ownerUid: "alice" });

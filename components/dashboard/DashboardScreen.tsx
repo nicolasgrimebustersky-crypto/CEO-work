@@ -28,6 +28,7 @@ import { routes } from "@/lib/routes";
 import type { Quote } from "@/lib/types";
 import { readableInkOn } from "@/lib/userColor";
 import { servicesLabel } from "@/lib/serviceText";
+import { CrmAssistant } from "./CrmAssistant";
 
 /**
  * The first screen of the day.
@@ -177,6 +178,7 @@ export function DashboardScreen() {
             grid — the month and the crew side by side, the four figures in a
             row, then the day and its follow-ups. */}
         <div className="mx-auto flex max-w-3xl flex-col gap-4 pt-2 pb-8 desktop-wide:grid desktop-wide:max-w-7xl desktop-wide:grid-cols-3 desktop-wide:gap-5">
+          <CrmAssistant />
           {loading ? (
             <div className="flex justify-center py-10 desktop-wide:col-span-3">
               <Spinner label="Loading…" />
@@ -188,7 +190,7 @@ export function DashboardScreen() {
               {isAdmin ? (
               <Link
                 href={routes.invoices}
-                className="block rounded-3xl border border-line bg-surface p-5 transition active:bg-surface-2 desktop:glass desktop-wide:col-span-2 desktop-wide:row-start-1 desktop:p-7"
+                className="block rounded-3xl border border-line bg-surface p-5 transition active:bg-surface-2 desktop:glass desktop-wide:col-span-2 desktop-wide:row-start-2 desktop:p-7"
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
@@ -234,7 +236,7 @@ export function DashboardScreen() {
                 </div>
               </Link>
               ) : (
-                <div className="rounded-3xl border border-line bg-surface p-5 desktop:glass desktop-wide:col-span-2 desktop-wide:row-start-1 desktop:p-7">
+                <div className="rounded-3xl border border-line bg-surface p-5 desktop:glass desktop-wide:col-span-2 desktop-wide:row-start-2 desktop:p-7">
                   <p className="text-sm font-bold text-muted">Your jobs today</p>
                   <p className="mt-1 text-[2.4rem] leading-none font-extrabold tracking-tight text-ink tabular-nums">
                     {todayJobs.filter((job) => job.assignedTo.includes(author?.uid ?? "")).length}
@@ -247,7 +249,7 @@ export function DashboardScreen() {
               )}
 
               {/* Four tiles */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 desktop-wide:col-span-3 desktop-wide:row-start-2 desktop-wide:gap-5">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 desktop-wide:col-span-3 desktop-wide:row-start-3 desktop-wide:gap-5">
                 <Tile
                   href={routes.schedule}
                   label="Jobs today"
@@ -303,7 +305,7 @@ export function DashboardScreen() {
               </div>
 
               {/* Today's schedule */}
-              <section className="rounded-3xl border border-line bg-surface desktop:glass desktop-wide:col-span-2 desktop-wide:row-start-3 desktop-wide:self-start">
+              <section className="rounded-3xl border border-line bg-surface desktop:glass desktop-wide:col-span-2 desktop-wide:row-start-4 desktop-wide:self-start">
                 <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-2">
                   <h2 className="text-lg font-extrabold text-ink">Today&apos;s schedule</h2>
                   <Link
@@ -390,12 +392,12 @@ export function DashboardScreen() {
 
               {/* `contents` on a phone, so the wrapper adds no gap when the
                   card hides itself; a grid cell on a computer. */}
-              <div className="contents desktop-wide:col-start-3 desktop-wide:row-start-3 desktop-wide:block">
+              <div className="contents desktop-wide:col-start-3 desktop-wide:row-start-4 desktop-wide:block">
                 <DashboardFollowUps />
               </div>
 
               {/* Crew */}
-              <section className="desktop:glass desktop-wide:col-start-3 desktop-wide:row-start-1 desktop:rounded-3xl desktop:border desktop:p-5">
+              <section className="desktop:glass desktop-wide:col-start-3 desktop-wide:row-start-2 desktop:rounded-3xl desktop:border desktop:p-5">
                 <h2 className="mb-2 px-1 text-lg font-extrabold text-ink desktop:px-0">Crew today</h2>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 desktop-wide:grid-cols-1">
                   {users.map((user) => {

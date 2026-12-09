@@ -89,10 +89,10 @@ const SECURITY_HEADERS = [
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  // The app needs the camera and GPS; nothing else, and nobody embedded.
+  // Allow the CRM camera, GPS and voice input on its own origin.
   {
     key: "Permissions-Policy",
-    value: "geolocation=(self), camera=(self), microphone=(), payment=(), usb=(), interest-cohort=()",
+    value: "geolocation=(self), camera=(self), microphone=(self), on-device-speech-recognition=(self), payment=(), usb=(), interest-cohort=()",
   },
   // Two years, preloadable. Vercel serves HTTPS only, so this costs nothing.
   {
@@ -142,6 +142,10 @@ const nextConfig: NextConfig = {
     return [
       { source: "/:path*", headers: SECURITY_HEADERS },
       {
+        source: "/receipt-ocr/worker.min.js",
+        headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'" }],
+      },
+      {
         // API responses must never be cached by a proxy or the worker.
         source: "/api/:path*",
         headers: [
@@ -176,6 +180,7 @@ const withPWA = withPWAInit({
   disable: process.env.NODE_ENV === "development",
   reloadOnOnline: false,
   cacheOnFrontEndNav: true,
+  publicExcludes: ["!noprecache/**/*", "!receipt-ocr/**/*"],
   fallbacks: { document: "/offline" },
   extendDefaultRuntimeCaching: false,
   workboxOptions: {
@@ -213,7 +218,7 @@ const withPWA = withPWAInit({
     {
       // Job photos out of Firebase Storage — worth keeping for the before/after
       // comparison on a job you are standing in front of.
-      urlPattern: /^https:\/\/firebasestorage\.googleapis\.com\/.*/i,
+      urlPattern: /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/[^/]+\/o\/jobs%2F/i,
       handler: "CacheFirst",
       options: {
         cacheName: "gb-job-photos",

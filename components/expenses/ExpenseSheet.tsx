@@ -41,6 +41,7 @@ import {
   type StoredLogEntry,
 } from "@/lib/db/maintenance";
 import { equipmentFor, METER_UNIT, type Equipment } from "@/lib/maintenance";
+import { receiptImageProblem, type ReceiptDraft } from "@/lib/receiptScan";
 
 /** Expense kinds that can be service work on a piece of equipment. */
 const SERVICE_CATEGORIES: readonly ExpenseCategory[] = ["equipment_repair", "vehicle", "equipment"];
@@ -58,6 +59,7 @@ export function ExpenseSheet({
   open,
   expense,
   assets,
+  initialReceipt,
   onClose,
 }: {
   open: boolean;
@@ -65,6 +67,7 @@ export function ExpenseSheet({
   expense: Expense | null;
   /** Things money has been spent "for" before, most used first. */
   assets: string[];
+  initialReceipt?: ReceiptDraft;
   onClose: () => void;
 }) {
   const { author } = useTeam();
@@ -81,10 +84,13 @@ export function ExpenseSheet({
   const [proof, setProof] = useState<ProofKind>("in_person");
   const [notes, setNotes] = useState("");
   const [receipt, setReceipt] = useState<ReceiptFile | null>(null);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [pendingPreview, setPendingPreview] = useState<string | null>(null);
   /** A receipt uploaded in this sitting, removed again if the sheet is abandoned. */
   const [freshReceipt, setFreshReceipt] = useState<ReceiptFile | null>(null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const saveInProgress = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -116,19 +122,27 @@ export function ExpenseSheet({
   useEffect(() => {
     if (!open) return;
     setId(expense?.id ?? newExpenseId());
-    setAmount(expense ? expense.amount.toFixed(2) : "");
-    setCategory(expense?.category ?? "fuel");
+    setAmount(expense ? expense.amount.toFixed(2) : initialReceipt?.suggestions.amount ?? "");
+    setCategory(expense?.category ?? (initialReceipt ? "other" : "fuel"));
     setForWhat(expense?.forWhat ?? "");
-    setVendor(expense?.vendor ?? "");
-    setDate(expense?.date ?? localDate());
+    setVendor(expense?.vendor ?? initialReceipt?.suggestions.vendor ?? "");
+    setDate(expense?.date ?? initialReceipt?.suggestions.date ?? (initialReceipt ? "" : localDate()));
     setPaymentMethod(expense?.paymentMethod ?? "card");
     setProof(expense?.proof ?? "in_person");
     setNotes(expense?.notes ?? "");
     setReceipt(expense?.receipt ?? null);
+    setPendingFile(initialReceipt?.file ?? null);
     setFreshReceipt(null);
     setConfirmDelete(false);
     setError(null);
-  }, [open, expense]);
+  }, [open, expense, initialReceipt]);
+
+  useEffect(() => {
+    if (!open || !pendingFile) { setPendingPreview(null); return; }
+    const url = URL.createObjectURL(pendingFile);
+    setPendingPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [open, pendingFile]);
 
   const assetChoices = useMemo(() => {
     const list = [...assets];
@@ -138,7 +152,16 @@ export function ExpenseSheet({
   }, [assets, forWhat, equipment]);
 
   async function onFile(file: File | undefined) {
-    if (!file || !id || !author) return;
+    if (!file || !id || !author || saveInProgress.current) return;
+    if (initialReceipt) {
+      const problem = file.type === "application/pdf"
+        ? file.size > 0 && file.size < 15 * 1024 * 1024 ? null : "Choose a PDF smaller than 15 MB."
+        : receiptImageProblem(file);
+      if (problem) { setError(problem); return; }
+      setPendingFile(file);
+      setError(null);
+      return;
+    }
     setUploading(true);
     setError(null);
     try {
@@ -146,6 +169,7 @@ export function ExpenseSheet({
       // Replacing a receipt uploaded in this same sitting: that one is nobody's.
       if (freshReceipt) void removeReceiptFile(freshReceipt);
       setReceipt(uploaded);
+      setPendingFile(null);
       setFreshReceipt(uploaded);
       setProof("receipt");
     } catch (err) {
@@ -156,6 +180,7 @@ export function ExpenseSheet({
   }
 
   function dropReceipt() {
+    setPendingFile(null);
     if (freshReceipt) void removeReceiptFile(freshReceipt);
     setFreshReceipt(null);
     setReceipt(null);
@@ -163,13 +188,14 @@ export function ExpenseSheet({
   }
 
   function close() {
+    if (saveInProgress.current || uploading) return;
     // Abandoning a new expense, or an edit, leaves no stray upload behind.
     if (freshReceipt) void removeReceiptFile(freshReceipt);
     onClose();
   }
 
   async function save() {
-    if (!author) return;
+    if (!author || !id || saveInProgress.current || uploading) return;
     const parsed = parseAmount(amount);
     const fields: ExpenseFields = {
       date,
@@ -187,11 +213,26 @@ export function ExpenseSheet({
       setError(problem);
       return;
     }
+    saveInProgress.current = true;
     setSaving(true);
     setError(null);
+    let stagedUpload: ReceiptFile | null = null;
+    let recordSaved = false;
     try {
+      if (pendingFile) {
+        stagedUpload = await uploadReceipt(expense?.createdBy || author.uid, id, pendingFile);
+        fields.receipt = stagedUpload;
+        fields.proof = "receipt";
+      }
       if (expense) await updateExpense(expense.id, fields, author);
       else await createExpense(id, fields, author);
+      recordSaved = true;
+      setReceipt(fields.receipt);
+      setPendingFile(null);
+      setFreshReceipt(null);
+      if (expense?.receipt && expense.receipt.path !== fields.receipt?.path) {
+        void removeReceiptFile(expense.receipt);
+      }
       // Service work restarts the equipment's reminders; un-ticking it all
       // (or changing what it was for) takes the entry back out.
       const tasks = serviced ? serviceTaskIds.filter((t) => serviced.tasks.some((x) => x.id === t)) : [];
@@ -211,15 +252,14 @@ export function ExpenseSheet({
       } else if (existingService) {
         await deleteExpenseLogEntry(existingService.expenseId ?? "");
       }
-      // The receipt this one replaced, if any, is no longer pointed at.
-      if (expense?.receipt && expense.receipt.path !== receipt?.path) {
-        void removeReceiptFile(expense.receipt);
-      }
-      setFreshReceipt(null);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the expense.");
+      if (stagedUpload && !recordSaved) void removeReceiptFile(stagedUpload);
+      setError(recordSaved
+        ? "Expense saved. The equipment service entry couldn’t be saved. Try saving again to record the service."
+        : err instanceof Error ? err.message : "Could not save the expense.");
     } finally {
+      saveInProgress.current = false;
       setSaving(false);
     }
   }
@@ -239,7 +279,7 @@ export function ExpenseSheet({
     }
   }
 
-  const isPdf = receipt?.contentType === "application/pdf";
+  const isPdf = (pendingFile?.type ?? receipt?.contentType) === "application/pdf";
 
   return (
     <Sheet
@@ -273,9 +313,9 @@ export function ExpenseSheet({
         {/* The receipt */}
         <div className="rounded-2xl border border-line bg-surface-2 p-3">
           <p className="text-sm font-bold tracking-wide text-muted uppercase">Receipt</p>
-          {receipt ? (
+          {receipt || pendingPreview ? (
             <div className="mt-2 flex items-center gap-3">
-              <a href={receipt.url} target="_blank" rel="noopener noreferrer" className="shrink-0">
+              <a href={pendingPreview ?? receipt?.url} target="_blank" rel="noopener noreferrer" className="shrink-0">
                 {isPdf ? (
                   <span className="flex size-20 items-center justify-center rounded-xl border border-line bg-surface text-sm font-extrabold text-ink">
                     PDF
@@ -283,19 +323,19 @@ export function ExpenseSheet({
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={receipt.url}
+                    src={pendingPreview ?? receipt?.url}
                     alt="Receipt"
                     className="size-20 rounded-xl border border-line object-cover"
                   />
                 )}
               </a>
               <div className="min-w-0 flex-1">
-                <p className="text-base font-bold text-money">Receipt on file</p>
+                <p className="text-base font-bold text-money">{pendingPreview ? "Receipt ready to save" : "Receipt on file"}</p>
                 <div className="mt-1.5 flex gap-2">
-                  <Button variant="secondary" onClick={() => cameraInput.current?.click()} disabled={uploading}>
+                  <Button variant="secondary" onClick={() => cameraInput.current?.click()} disabled={uploading || saving}>
                     Retake
                   </Button>
-                  <Button variant="ghost" onClick={dropReceipt} disabled={uploading}>
+                  <Button variant="ghost" onClick={dropReceipt} disabled={uploading || saving}>
                     Remove
                   </Button>
                 </div>
@@ -441,7 +481,7 @@ export function ExpenseSheet({
         </div>
 
         <TextAreaField
-          label={receipt ? "Notes" : "Notes — who confirmed it, and how"}
+          label={receipt || pendingFile ? "Notes" : "Notes — who confirmed it, and how"}
           rows={2}
           maxLength={1000}
           value={notes}

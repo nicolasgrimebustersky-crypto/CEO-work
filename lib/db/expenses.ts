@@ -150,7 +150,12 @@ export async function uploadReceipt(ownerUid: string, expenseId: string, file: F
 
   const storageRef = ref(getFirebaseStorage(), path);
   await uploadBytes(storageRef, blob, { contentType });
-  return { url: await getDownloadURL(storageRef), path, contentType };
+  try {
+    return { url: await getDownloadURL(storageRef), path, contentType };
+  } catch (error) {
+    await deleteObject(storageRef).catch(() => {});
+    throw error;
+  }
 }
 
 /** Removes a receipt file. Best-effort: an orphaned file is cheap. */
