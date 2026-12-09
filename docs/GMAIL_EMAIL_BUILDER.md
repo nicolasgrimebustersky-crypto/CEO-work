@@ -1,13 +1,13 @@
 # Commercial email builder
 
-The CRM's **Email builder** composes individual emails for commercial clients. Start from a client profile or the navigation menu, choose a template, edit the subject/body, save a draft, then review the recipient and confirm Send. Emails are sent through the Gmail API as **solidacreexteriors@gmail.com**, appear in that mailbox's Sent folder, and are logged on the client's CRM timeline. Replies arrive in Gmail; this release does not sync the inbox into the CRM.
+The CRM's **Email builder** composes individual emails for commercial clients. Start from a client profile or the navigation menu, choose a template, edit the subject/body, save a draft, then review the recipient and confirm Send. Emails are sent through the Gmail API as **solidacreexteriorsllc@gmail.com**, appear in that mailbox's Sent folder, and are logged on the client's CRM timeline. Replies arrive in Gmail; this release does not sync the inbox into the CRM.
 
 The CRM owner login and the sending mailbox are separate identities. Sign into the CRM with its existing owner account, then authorize the exact sending mailbox above. Crew cannot connect the mailbox, read the private email drafts, or use the send API.
 
 ## One-time Google setup
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), select a business-owned project and enable **Gmail API**.
-2. Configure Google Auth Platform branding/audience. Request only `openid`, `email`, and `https://www.googleapis.com/auth/gmail.send`. The builder does not request mailbox-read permission. If the app is in Testing, add **solidacreexteriors@gmail.com** as a test user. Google testing grants can expire; use the appropriate published configuration for a lasting business connection and follow Google's verification requirements if applicable.
+2. Configure Google Auth Platform branding/audience. Request only `openid`, `email`, and `https://www.googleapis.com/auth/gmail.send`. The builder does not request mailbox-read permission. If the app is in Testing, add **solidacreexteriorsllc@gmail.com** as a test user. Google testing grants can expire; use the appropriate published configuration for a lasting business connection and follow Google's verification requirements if applicable.
 3. Create an OAuth client of type **Web application**. Register this exact authorized redirect URI:
 
    `https://ceo-work.vercel.app/api/gmail/callback`
@@ -23,7 +23,7 @@ The CRM owner login and the sending mailbox are separate identities. Sign into t
    | `GMAIL_TOKEN_ENCRYPTION_KEY` | A base64-encoded, random 32-byte key |
 
    Generate the encryption key securely with `openssl rand -base64 32`. Keep it stable and backed up securely. Rotating it requires reconnecting Gmail. Existing Firebase Admin credentials are also required, as with other owner API routes.
-5. Redeploy after configuring the variables. Open **Email builder → Connect Gmail**, select **solidacreexteriors@gmail.com**, and approve send access. The server rejects a different or unverified mailbox and incomplete scope grants.
+5. Redeploy after configuring the variables. Open **Email builder → Connect Gmail**, select **solidacreexteriorsllc@gmail.com**, and approve send access. The server rejects a different or unverified mailbox and incomplete scope grants.
 6. Verify using a commercial test client whose email address you control. Review and explicitly confirm the send, check Gmail Sent, the recipient inbox, and the client's timeline. Implementation tests deliberately never send real mail.
 
 ## Storage and sending behavior

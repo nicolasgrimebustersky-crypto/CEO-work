@@ -273,7 +273,7 @@ function EmailWorkspace() {
               Sending account
             </p>
             <p className="mt-1 break-all font-bold text-ink">
-              solidacreexteriors@gmail.com
+              solidacreexteriorsllc@gmail.com
             </p>
             <p className="mt-1 text-sm text-muted">
               {isDemoMode
@@ -340,7 +340,7 @@ function EmailWorkspace() {
             className="rounded-xl border border-danger/50 p-3 text-ink"
           >
             Gmail could not be connected. Please try again using
-            solidacreexteriors@gmail.com.
+            solidacreexteriorsllc@gmail.com.
           </p>
         ) : null}
         {params.get("gmail") === "connected" && connection?.connected ? (
@@ -550,7 +550,7 @@ function EmailWorkspace() {
                 <div className="flex gap-2">
                   <dt className="w-12 shrink-0 text-muted">From</dt>
                   <dd className="break-all text-ink">
-                    Solid Acre Exteriors &lt;solidacreexteriors@gmail.com&gt;
+                    Solid Acre Exteriors &lt;solidacreexteriorsllc@gmail.com&gt;
                   </dd>
                 </div>
                 <div className="mt-1 flex gap-2">
@@ -639,7 +639,7 @@ function EmailWorkspace() {
         }
       >
         <p className="text-base text-muted">
-          This will send one email from solidacreexteriors@gmail.com.
+          This will send one email from solidacreexteriorsllc@gmail.com.
         </p>
         <p className="mt-4 break-all font-bold text-ink">
           To: {customer?.email}

@@ -64,7 +64,7 @@ test("OAuth asks for send-only access, offline consent and PKCE; stores hashed s
   assert.equal(params.get("scope"), "openid email https://www.googleapis.com/auth/gmail.send");
   assert.equal(params.get("access_type"), "offline");
   assert.equal(params.get("code_challenge_method"), "S256");
-  assert.equal(params.get("login_hint"), gmail.GMAIL_EXPECTED_EMAIL);
+  assert.equal(params.get("login_hint"), "solidacreexteriorsllc@gmail.com");
   assert.equal(params.get("include_granted_scopes"), "false");
   const [path, data] = [...store.entries()][0];
   assert.ok(!path.includes(params.get("state")));
@@ -90,7 +90,7 @@ test("wrong mailbox, unverified mailbox, missing send grant and disabled owner c
     const started = await start();
     const previousFetch = globalThis.fetch;
     globalThis.fetch = async (url, init) => {
-      if (url.includes("userinfo")) return Response.json({ email: failure === "wrong" ? "someone@gmail.com" : gmail.GMAIL_EXPECTED_EMAIL, email_verified: failure !== "unverified" });
+      if (url.includes("userinfo")) return Response.json({ email: failure === "wrong" ? "solidacreexteriors@gmail.com" : gmail.GMAIL_EXPECTED_EMAIL, email_verified: failure !== "unverified" });
       if (failure === "broad_scope") return Response.json({ access_token: "access", refresh_token: "refresh", scope: "openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly" });
       if (failure === "scope") return Response.json({ access_token: "access", refresh_token: "refresh", scope: "openid email" });
       return previousFetch(url, init);

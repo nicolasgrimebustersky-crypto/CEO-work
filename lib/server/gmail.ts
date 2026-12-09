@@ -7,7 +7,7 @@ import { isAdmin } from "@/lib/auth/roles";
 import { asOrgId, DEFAULT_ORG_ID } from "@/lib/org";
 import { adminAuth, adminDb } from "./admin";
 
-export const GMAIL_EXPECTED_EMAIL = "solidacreexteriors@gmail.com";
+export const GMAIL_EXPECTED_EMAIL = "solidacreexteriorsllc@gmail.com";
 export const GMAIL_COOKIE = "gmail_oauth_binding";
 const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 const ALLOWED_SCOPES = new Set(["openid", "email", "https://www.googleapis.com/auth/userinfo.email", SEND_SCOPE]);
