@@ -89,10 +89,10 @@ const SECURITY_HEADERS = [
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  // The app needs the camera and GPS; nothing else, and nobody embedded.
+  // Allow the CRM camera, GPS and voice input on its own origin.
   {
     key: "Permissions-Policy",
-    value: "geolocation=(self), camera=(self), microphone=(), payment=(), usb=(), interest-cohort=()",
+    value: "geolocation=(self), camera=(self), microphone=(self), on-device-speech-recognition=(self), payment=(), usb=(), interest-cohort=()",
   },
   // Two years, preloadable. Vercel serves HTTPS only, so this costs nothing.
   {

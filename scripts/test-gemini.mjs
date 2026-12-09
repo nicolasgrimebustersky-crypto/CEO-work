@@ -6,7 +6,7 @@ import { GoogleGenAI } from "@google/genai";
 if (existsSync(".env.local")) loadEnvFile(".env.local");
 
 const apiKey = process.env.GEMINI_API_KEY?.trim();
-const model = process.env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen";
+const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 // Google lists these general-purpose models on the Free Tier. Billing still
 // follows the project that issued the key.
 const freeTierModels = new Set(["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
@@ -26,9 +26,8 @@ if (!apiKey) {
     const interaction = await client.interactions.create(
       {
         model,
-        input: "Reply with one short sentence confirming that this Gemini API connection works.",
+        input: "Reply with exactly: Gemini Interactions is connected.",
         store: false,
-        generation_config: { thinking_level: "low", max_output_tokens: 256 },
       },
       { timeout_ms: 30_000, retries: { strategy: "none" } },
     );

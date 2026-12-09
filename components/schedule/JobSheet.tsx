@@ -53,6 +53,8 @@ interface JobSheetProps {
   customerId?: string;
   /** Pre-filled start when creating from a calendar slot. */
   defaultStart?: Date;
+  /** The assistant prepares booking changes without automatically texting clients. */
+  sendCustomerNoticeOnSave?: boolean;
   onClose: () => void;
 }
 
@@ -65,6 +67,7 @@ export function JobSheet({
   job: jobProp,
   customerId,
   defaultStart,
+  sendCustomerNoticeOnSave = true,
   onClose,
 }: JobSheetProps) {
   const { customers, byId } = useCustomers();
@@ -202,7 +205,7 @@ export function JobSheet({
         });
 
         // A moved job is the customer's problem too, so it gets a text.
-        if (movedTime) {
+        if (movedTime && sendCustomerNoticeOnSave) {
           smsProblem = await trySendSms(
             selectedCustomer,
             jobRescheduledText(phrase, startDate),
@@ -243,11 +246,13 @@ export function JobSheet({
           });
         }
 
-        smsProblem = await trySendSms(
-          selectedCustomer,
-          jobConfirmationText(phrase, startDate),
-          "job_confirmation",
-        );
+        if (sendCustomerNoticeOnSave) {
+          smsProblem = await trySendSms(
+            selectedCustomer,
+            jobConfirmationText(phrase, startDate),
+            "job_confirmation",
+          );
+        }
       }
 
       // The job itself is saved either way. A failed text keeps the sheet open

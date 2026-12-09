@@ -1,52 +1,84 @@
-# Gemini Interactions API setup
+# CRM assistant
 
-CEO-work uses the official JavaScript SDK, `@google/genai`. The initial test
-uses `client.interactions.create` and `gemini-4-hydrogen`, the current stable
-general-purpose model recommended in Google's getting-started guide. The
-test also accepts `gemini-3.5-flash-lite` via `GEMINI_MODEL`. Both models are
-available on the Gemini API Free Tier.
+Open **CRM assistant** on the Dashboard. Type a command or tap the microphone,
+speak, review the transcript, and send it. In **Voice chat**, tap the microphone
+to start a turn. The assistant sends the transcribed question when you finish
+speaking and reads its reply with an on-device voice. Say “choose first” or
+“choose second” to select a result. Confirm a proposed write on screen.
 
-## Local setup
+Browser dictation requires on-device speech recognition. The assistant can
+prepare the English language pack when the browser supports it. On devices
+without that support, use the device keyboard's dictation in the same input.
 
-1. In [Google AI Studio Projects](https://aistudio.google.com/projects), choose
-   a project labeled **Free Tier**. Create a key for that project on the
-   [API Keys page](https://aistudio.google.com/apikey). The key inherits the
-   project's billing tier, so choosing a Free Tier model with a key from a
-   paid project can still incur charges or return HTTP 402.
-2. Save it in the gitignored `.env.local` file:
+| Try saying | What the assistant does |
+| --- | --- |
+| Show me tomorrow's jobs | Shows the schedule and opens a selected job |
+| Find a client, address, or invoice number | Searches the CRM records you can view |
+| My overdue follow-ups | Shows relevant tasks and lets you review a completion |
+| Remind me tomorrow to call back | Prepares a follow-up for confirmation |
+| Add note for Maya Lee saying Use the side gate | Lets you select the client and review the note |
+| Edit client Maya Lee | Opens the normal client editor |
+| Schedule a job for Maya Lee | Opens the job form with the selected client |
+| Draft an estimate for Maya Lee | Opens the normal estimate editor |
+| Record a payment for invoice 1008 | Opens the owner’s payment form for the selected invoice |
+| Text Maya Lee saying I’m on the way | Opens the normal SMS composer with the text filled in |
+| Draft an email for a commercial client | Opens the owner's email builder |
+| Open expenses | Opens that CRM section |
+| Record an expense | Opens the existing expense and receipt form |
+| Create a route | Starts the route builder |
+| Start a team chat | Opens the new conversation form |
+| What can you do? | Lists the sections available to your account |
+| What do you remember? | Reads back the saved memory |
+| Decision history | Opens the review and decision history |
 
-   ```dotenv
-   GEMINI_API_KEY=your_key
-   GEMINI_MODEL=gemini-4-hydrogen
-   ```
+Exact commands, record searches, and workflow data stay in the CRM. Gemini
+helps route less direct navigation requests using a fixed vocabulary of common
+CRM words. Google AI Studio Free Tier receives no raw requests, transcripts,
+customer data, CRM results, or tool results from this feature. Direct commands
+work when Gemini is unavailable. File uploads, payments, sending, and other
+screen-specific actions use the existing CRM screens and controls.
 
-3. With Node.js 22 or later, run `npm run test:gemini` from the repository root.
+## Personalization and decisions
 
-The command makes one Interactions API call with a generic connection-check
-prompt, no CRM records, no tools, no automatic retries, and `store: false`.
-It prints only the model and reply. A missing key stops the command before
-any API call. This manual test is not part of CI and does not send emails or
-change CRM records.
+**Settings** saves the assistant name, private memory, voice preference,
+allowed actions, and shortcut phrases for the signed-in account. These live in
+Firestore and carry a settings revision. The app loads the saved profile on
+the dashboard, including after a new deployment.
 
-## Deployment
+**History** shows the most recent 40 settings changes and action decisions
+with the signed-in actor, time, applicable rules revision, and result.
+Follow-up creation, completion, and client notes use a server-created review.
+The server checks the workspace and permission again, requires the same sign-in
+session, and applies the CRM write and outcome in one transaction. A retry
+returns the existing outcome. Changes to the saved rules or target require a
+fresh review. Closing the review leaves it pending until it expires.
 
-When the CRM agent is implemented, add the Free Tier project's `GEMINI_API_KEY`
-to the Vercel project's Production environment as a Secret, then redeploy. Keep the key server-only;
-never use a `NEXT_PUBLIC_` prefix or include it in a committed file.
+The model can choose only an allowed screen ID. It has no CRM tool access.
+CRM records, approval details, saved memory, and speech audio never enter
+the Gemini request. The assistant has no operations for deleting records,
+charging cards, spending money, changing permissions, or sending messages on
+its own. Job forms opened from the assistant skip automatic customer texts.
+The normal composer is available for a user-reviewed send.
 
-## Next integration step
+## Gemini API configuration
 
-This setup installs the SDK and verifies API connectivity. It does not yet add
-an AI chat interface or grant an agent CRM actions. Those actions should use
-the existing authenticated server operations and the signed-in user's role
-and organization. Choose the first CRM workflow after the connection test.
+1. Choose a project labeled **Free Tier** in [Google AI Studio Projects](https://aistudio.google.com/projects).
+2. Create a key for that project on the [API Keys page](https://aistudio.google.com/apikey).
+   A key inherits the project’s billing tier.
+3. Put the key in the gitignored `.env.local` as `GEMINI_API_KEY`. For a release,
+   verify the project's Free Tier label before saving that key as a Vercel
+   Production secret. Set `GEMINI_ASSISTANT_ENABLED=true` only after release
+   verification. The default preserves local CRM commands and disables
+   outbound Gemini requests in production builds.
+4. Run `npm run test:gemini` with Node.js 22 or later for a single generic API
+   test. The command uses `client.interactions.create` with `store: false`.
 
-## Optional developer tools
-
-With the owner's approval, install Google's `gemini-api-dev` skill and configure
-the public Gemini Docs MCP server for current SDK and API documentation.
+`gemini-3.5-flash-lite` is the default. You can set `GEMINI_MODEL=gemini-4-hydrogen`
+to select the other supported Free Tier model. An HTTP 402 means the key's
+project is configured for paid Prepay and needs a Free Tier project key for
+this setup.
 
 - [Getting started](https://aistudio.google.com/docs/get-started.md)
 - [Choosing a model](https://aistudio.google.com/docs/choosing-a-model.md)
-- [Gemini billing tiers](https://aistudio.google.com/docs/billing.md)
-- [Coding agents, skill, and MCP setup](https://aistudio.google.com/docs/coding-agents.md)
+- [Gemini project billing](https://aistudio.google.com/docs/billing.md)
+- [Optional Gemini skill and Docs MCP server](https://aistudio.google.com/docs/coding-agents.md)
