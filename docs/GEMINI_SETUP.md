@@ -2,12 +2,17 @@
 
 CEO-work uses the official JavaScript SDK, `@google/genai`. The initial test
 uses `client.interactions.create` and `gemini-4-hydrogen`, the current stable
-general-purpose model recommended in Google's getting-started guide, checked
-on December 8, 2026. Override it with `GEMINI_MODEL` when needed.
+general-purpose model recommended in Google's getting-started guide. The
+test also accepts `gemini-3.5-flash-lite` via `GEMINI_MODEL`. Both models are
+available on the Gemini API Free Tier.
 
 ## Local setup
 
-1. Create a Gemini API key at <https://aistudio.google.com/apikey>.
+1. In [Google AI Studio Projects](https://aistudio.google.com/projects), choose
+   a project labeled **Free Tier**. Create a key for that project on the
+   [API Keys page](https://aistudio.google.com/apikey). The key inherits the
+   project's billing tier, so choosing a Free Tier model with a key from a
+   paid project can still incur charges or return HTTP 402.
 2. Save it in the gitignored `.env.local` file:
 
    ```dotenv
@@ -25,8 +30,8 @@ change CRM records.
 
 ## Deployment
 
-When the CRM agent is implemented, add `GEMINI_API_KEY` to the Vercel project's
-Production environment as a Secret, then redeploy. Keep the key server-only;
+When the CRM agent is implemented, add the Free Tier project's `GEMINI_API_KEY`
+to the Vercel project's Production environment as a Secret, then redeploy. Keep the key server-only;
 never use a `NEXT_PUBLIC_` prefix or include it in a committed file.
 
 ## Next integration step
@@ -43,4 +48,5 @@ the public Gemini Docs MCP server for current SDK and API documentation.
 
 - [Getting started](https://aistudio.google.com/docs/get-started.md)
 - [Choosing a model](https://aistudio.google.com/docs/choosing-a-model.md)
+- [Gemini billing tiers](https://aistudio.google.com/docs/billing.md)
 - [Coding agents, skill, and MCP setup](https://aistudio.google.com/docs/coding-agents.md)

@@ -7,12 +7,18 @@ if (existsSync(".env.local")) loadEnvFile(".env.local");
 
 const apiKey = process.env.GEMINI_API_KEY?.trim();
 const model = process.env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen";
+// Google lists these general-purpose models on the Free Tier. Billing still
+// follows the project that issued the key.
+const freeTierModels = new Set(["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
 
 if (!apiKey) {
   console.error(
     "Missing GEMINI_API_KEY. Create a key at https://aistudio.google.com/apikey " +
       "and save GEMINI_API_KEY=your_key in .env.local, then run npm run test:gemini.",
   );
+  process.exitCode = 1;
+} else if (!freeTierModels.has(model)) {
+  console.error(`Choose a Free Tier model for GEMINI_MODEL (${[...freeTierModels].join(" or ")}).`);
   process.exitCode = 1;
 } else {
   try {
@@ -34,10 +40,16 @@ if (!apiKey) {
   } catch (error) {
     // Provider errors can contain request details; do not dump them or the key.
     const status = Number(error?.status ?? error?.statusCode);
-    console.error(
-      `Gemini test failed${Number.isFinite(status) ? ` (HTTP ${status})` : ""}. ` +
-        "Check the API key, model access, project quota, and network connection in Google AI Studio.",
-    );
+    if (status === 402) {
+      console.error(
+        "Gemini returned HTTP 402. Use a key from a project labeled Free Tier in Google AI Studio.",
+      );
+    } else {
+      console.error(
+        `Gemini test failed${Number.isFinite(status) ? ` (HTTP ${status})` : ""}. ` +
+          "Check the API key, model access, project quota, and network connection in Google AI Studio.",
+      );
+    }
     process.exitCode = 1;
   }
 }
