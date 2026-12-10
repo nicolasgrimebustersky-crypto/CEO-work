@@ -6,6 +6,7 @@ import { routes } from "../lib/routes.ts";
 import { documentStatusReply, payStatusReply, workHoursPeriod, workHoursReply } from "../lib/assistantRecords.ts";
 import { matchClientQuestion, parseClientQuestion, streetSearchText } from "../lib/assistantClientQuestions.ts";
 import { parseNaturalAssistantRead } from "../lib/assistantNaturalRead.ts";
+import { parseDetailedEstimate } from "../lib/assistantEstimate.ts";
 import { parseReceiptText, receiptImageProblem } from "../lib/receiptScan.ts";
 import {
   ASSISTANT_DESTINATIONS,
@@ -82,6 +83,14 @@ test("partial and misspelled client names cannot silently choose another record"
 test("street search treats common abbreviation and spoken suffix spellings alike", () => {
   assert.equal(streetSearchText("8213 Sample Court"), streetSearchText("8213 sample ct."));
   assert.equal(streetSearchText("42 Example Avenue"), streetSearchText("42 example ave"));
+});
+
+test("natural estimate requests can put the client or the price first", () => {
+  const priced = parseDetailedEstimate("create a 450 pressure washing estimate for side walks and driveway split it down the middle its for Casey Example");
+  assert.deepEqual(priced?.details, { total: 450, service: "pressure_washing", lines: ["sidewalks", "driveway"] });
+  const clientFirst = parseDetailedEstimate("create an estiamte for Casey Example its pressure washing for 345 driveway and sidewalk split price down the middle for line item price");
+  assert.equal(clientFirst?.query, "Casey Example");
+  assert.deepEqual(clientFirst?.details, { total: 345, service: "pressure_washing", lines: ["driveway", "sidewalk"] });
 });
 
 test("crew hours count finished jobs and approved corrections in the requested week", () => {

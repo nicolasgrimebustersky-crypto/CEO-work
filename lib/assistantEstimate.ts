@@ -32,24 +32,29 @@ function contactDetails(value: string): { query: string; contact: AssistantConta
 
 /** Parse a price the operator supplied and the scope they actually described. */
 export function parseDetailedEstimate(phrase: string): AssistantDraftRequest | null {
-  const input = phrase.trim().replace(/^(?:(?:please|can you|could you) )+/i, "");
-  const request = /^(?:create|draft|make|write|prepare|build) (?:an? )?(?:new )?\$?([\d,]+(?:\.\d{1,2})?)\s+(?:(.*?)\s+)?(?:estimate|quote)\s+(?:for\s+)?(.+)$/i.exec(input);
-  if (!request) return null;
-  const total = Number(request[1].replace(/,/g, ""));
+  const input = phrase.trim().replace(/^(?:(?:please|can you|could you) )+/i, "")
+    .replace(/\b(?:estiamte|estimtae|estimte|estmate)\b/gi, "estimate");
+  const action = /^(?:create|draft|make|write|prepare|build) (?:an? )?(?:new )?(.+)$/i.exec(input)?.[1];
+  if (!action) return null;
+  const priced = /^\$?([\d,]+(?:\.\d{1,2})?)\s+(?:(.*?)\s+)?(?:estimate|quote)\s+(?:for\s+)?(.+)$/i.exec(action);
+  const clientFirst = /^(?:estimate|quote)\s+(?:for|to)\s+(.+?)(?:\s+(?:(?:it['’]?s|this is|service is)\s+)?|[,;]\s*)(?:an?\s+)?(pressure washing|landscaping|snow removal)(?:\s+job)?\s+(?:(?:for|at|total(?:\s+of)?|price is)\s+)?\$?([\d,]+(?:\.\d{1,2})?)(?:\s*[,;:]\s*|\s+)(?:for\s+)?(.+)$/i.exec(action);
+  const price = priced?.[1] ?? clientFirst?.[3];
+  if (!price) return null;
+  const total = Number(price.replace(/,/g, ""));
   if (!Number.isFinite(total) || total <= 0 || total > 1_000_000) return null;
 
-  const scope = request[3];
+  const scope = priced?.[3] ?? clientFirst![4];
   const recipient = /\b(?:(?:it['’]?s|this is|this will be) for|(?:customer|client)(?: is|:))\s+(.+)$/i.exec(scope);
-  const target = recipient ? contactDetails(recipient[1]) : null;
+  const target = clientFirst ? contactDetails(clientFirst[1]) : recipient ? contactDetails(recipient[1]) : null;
   const work = recipient ? scope.slice(0, recipient.index).trim() : scope;
-  const even = /\b(?:split (?:it|that|the price|the total) (?:down the middle|evenly|in half)|split evenly|half and half)\b/i;
+  const even = /\b(?:split (?:(?:it|that|(?:the )?price|(?:the )?total) )?(?:down the middle|evenly|in half)|half and half)(?: for (?:the )?line items?(?: price| prices)?)?\b/i;
   const split = even.test(work);
-  const description = work.replace(even, "").replace(/\bside\s+walks?\b/gi, "sidewalks").trim().replace(/[,;:.!?]+$/, "");
+  const description = work.replace(even, "").replace(/\bside\s+walks?\b/gi, "sidewalks").trim().replace(/[,;:.!?\\]+$/, "").trim();
   const lines = (split ? description.split(/\s+and\s+|\s*,\s*/i) : [description])
     .map((line) => line.trim()).filter(Boolean);
   if (!lines.length || lines.length > 8 || lines.some((line) => line.length > 120)) return null;
 
-  const serviceName = (request[2] ?? "").toLowerCase();
+  const serviceName = (priced?.[2] ?? clientFirst?.[2] ?? "").toLowerCase();
   const service = /\b(?:snow|salting)\b/.test(serviceName) ? "snow_removal"
     : /\b(?:landscap|lawn|mulch)/.test(serviceName) ? "landscaping" : "pressure_washing";
   return { documentKind: "estimate", query: target?.query ?? "", contact: target?.contact, details: { total, service, lines } };

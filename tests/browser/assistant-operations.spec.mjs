@@ -70,6 +70,18 @@ test("review a prefilled new contact, then open the two-line estimate at the req
   await expect(page.getByRole("button", { name: /Save estimate/ })).toBeEnabled();
 });
 
+test("a misspelled client-first estimate still uses the later price and equal line items", async ({ page }) => {
+  const reply = await ask(page, "create an estiamte for Alice Brennan its pressure washing for 345 driveway and sidewalk split price down the middle for line item price");
+  await reply.getByRole("button", { name: "Alice Brennan", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "New estimate" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Line 1 service" })).toHaveValue("driveway");
+  await expect(page.getByRole("textbox", { name: "Line 2 service" })).toHaveValue("sidewalk");
+  const first = await page.getByRole("textbox", { name: "Line 1 price" }).inputValue();
+  const second = await page.getByRole("textbox", { name: "Line 2 price" }).inputValue();
+  expect(Math.abs(Math.round(Number(first) * 100) - Math.round(Number(second) * 100))).toBeLessThanOrEqual(1);
+  await expect(page.getByText("$345.00", { exact: true }).first()).toBeVisible();
+});
+
 test("a dictated text opens the right recipient and message for review", async ({ page }) => {
   const reply = await ask(page, "send a text to Ray Whitfield saying We’ll be there at 9");
   await reply.getByRole("button", { name: /Ray Whitfield/ }).click();
