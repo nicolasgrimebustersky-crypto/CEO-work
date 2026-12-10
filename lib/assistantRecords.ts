@@ -1,15 +1,17 @@
 import { addDays, format, startOfWeek } from "date-fns";
 import type { AssistantCommand } from "@/lib/crmAssistant";
-import { dateKey } from "@/lib/crewPay";
+import { dateKey, editMinutes, hoursWithCorrections, type TimeEdit } from "@/lib/crewPay";
 import type { StoredPayRun } from "@/lib/db/crewPay";
 import { isOutstanding, STATUS_LABEL, type BusinessDocument } from "@/lib/documents";
 import { formatMoneyExact } from "@/lib/format";
+import { periodContaining, periodSummary, shiftPeriod, type PayJob, type PaySchedule, type Period } from "@/lib/payPeriods";
 import { routes } from "@/lib/routes";
 import { normalize } from "@/lib/search";
 import { buildThreads } from "@/lib/threads";
 
 type DocumentCommand = Extract<AssistantCommand, { kind: "open_estimates" | "unpaid_invoices" }>;
 type PayCommand = Extract<AssistantCommand, { kind: "pay_status" }>;
+type HoursCommand = Extract<AssistantCommand, { kind: "work_hours" }>;
 type CrewMember = { uid: string; displayName: string };
 
 export function documentStatusReply(command: DocumentCommand, documents: BusinessDocument[], now = new Date()) {
@@ -103,4 +105,26 @@ export function payStatusReply(
 
 export function replyQueue(customers: Parameters<typeof buildThreads>[0]) {
   return buildThreads(customers).filter(({ needsReply }) => needsReply);
+}
+
+export function workHoursPeriod(command: HoursCommand, schedule: PaySchedule, now = new Date()): Period {
+  const calendar: PaySchedule = command.period === "week"
+    ? { frequency: "weekly", startsOn: schedule.frequency === "weekly" || schedule.frequency === "biweekly" ? schedule.startsOn : 0 }
+    : schedule;
+  return shiftPeriod(periodContaining(now, calendar), command.previous ? -1 : 0, calendar);
+}
+
+export function workHoursReply(subject: string, uids: string[], jobs: PayJob[], edits: TimeEdit[], period: Period) {
+  const start = dateKey(period.start);
+  const end = dateKey(period.end);
+  const span = `${format(period.start, "MMM d")}–${format(addDays(period.end, -1), "MMM d, yyyy")}`;
+  const hundredths = periodSummary(uids, jobs, [], period).reduce((sum, row) => {
+    const minutes = editMinutes(edits, row.uid, start, end).approved;
+    return sum + Math.round(hoursWithCorrections(row.hours, minutes) * 100);
+  }, 0);
+  const total = hundredths / 100;
+  return {
+    text: `${total} ${total === 1 ? "hour" : "hours"} logged for ${subject}, ${span}.\nIncludes completed jobs and approved time corrections.`,
+    choices: [{ label: "Open Crew pay", href: routes.crewPay }],
+  };
 }

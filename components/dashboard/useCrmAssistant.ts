@@ -10,10 +10,10 @@ import { useServices } from "@/components/providers/ServicesProvider";
 import { useTasks } from "@/components/providers/TasksProvider";
 import { useTeam } from "@/components/providers/TeamProvider";
 import { apiUrl } from "@/lib/apiBase";
-import { matchClientQuestion, parseClientQuestion, type ClientFactSelection } from "@/lib/assistantClientQuestions";
+import { matchClientQuestion, parseClientQuestion, streetSearchText, type ClientFactSelection } from "@/lib/assistantClientQuestions";
 import { naturalAssistantSearchQuery, parseNaturalAssistantRead } from "@/lib/assistantNaturalRead";
 import { normalizeShortcut, type AssistantChange, type AssistantProfile } from "@/lib/assistantProfile";
-import { documentStatusReply, numberedDocumentReply, payStatusReply, replyQueue } from "@/lib/assistantRecords";
+import { documentStatusReply, numberedDocumentReply, payStatusReply, replyQueue, workHoursPeriod, workHoursReply } from "@/lib/assistantRecords";
 import {
   ASSISTANT_DESTINATIONS,
   assistantPublicWords,
@@ -24,14 +24,18 @@ import {
   type AssistantDestination,
 } from "@/lib/crmAssistant";
 import { addNote } from "@/lib/db/customers";
-import { getPayRuns } from "@/lib/db/crewPay";
-import { usePaySchedule } from "@/lib/db/settings";
+import { dateKey } from "@/lib/crewPay";
+import { getPayRuns, getTimeEditsForPeriod } from "@/lib/db/crewPay";
+import { getExpensesForPeriod } from "@/lib/db/expenses";
+import { fetchCompletedJobsBetween } from "@/lib/db/jobs";
+import { getPaySchedule, usePaySchedule } from "@/lib/db/settings";
 import { createTask, setTaskDone } from "@/lib/db/tasks";
 import { isDemoMode } from "@/lib/demo/enabled";
 import { isOutstanding } from "@/lib/documents";
 import { getFirebaseAuth } from "@/lib/firebase";
 import { customerName, formatMoneyExact, formatPhone } from "@/lib/format";
 import { asOrgId } from "@/lib/org";
+import { periodContaining, shiftPeriod } from "@/lib/payPeriods";
 import { PIPELINE_LABEL } from "@/lib/pipeline";
 import { routes } from "@/lib/routes";
 import type { ReceiptDraft } from "@/lib/receiptScan";
@@ -205,6 +209,17 @@ export function useCrmAssistant(profile: AssistantProfile) {
     // Use the same search scorer as global Search. Apply the dashboard's
     // money and job visibility before building the assistant's result set.
     if (!orgId) return { text: teamError ?? "Your CRM access is still loading." };
+    const name = normalize(query);
+    const named = customers.filter((customer) => name && [customer.firstName, customer.lastName, `${customer.firstName} ${customer.lastName}`]
+      .some((field) => normalize(field) === name));
+    const address = streetSearchText(query);
+    const streetLookup = /\b(?:ave|blvd|cir|ct|dr|ln|pkwy|pl|rd|st|ter|way)\b/.test(address) && address.includes(" ");
+    const contacts = named.length || !streetLookup ? named : customers.filter((customer) =>
+      [customer.address, ...customer.addresses.map((site) => site.address)].some((value) => ` ${streetSearchText(value)} `.includes(` ${address} `)));
+    if (contacts.length) return {
+      text: `I found ${contacts.length} matching ${contacts.length === 1 ? "record" : "records"}.`,
+      choices: contacts.slice(0, 8).map((client) => ({ label: customerName(client), detail: !named.length ? client.address : undefined, href: routes.customer(client.id) })),
+    };
     const index = buildSearchIndex({ customers, documents: isAdmin ? documents : [], jobs: visibleJobs,
       services: services.filter((service) => service.orgId === orgId), knockRoutes: knockRoutes.filter((route) => route.orgId === orgId) });
     const choices = search(index, query, 8).map(({ record }): AssistantChoice => ({
@@ -345,6 +360,56 @@ export function useCrmAssistant(profile: AssistantProfile) {
           return payStatusReply(command, users, runs, viewer, new Date(), start);
         } catch {
           return { text: "I couldn’t verify the pay ledger. Try again when Crew pay is available.", choices: [{ label: "Open Crew pay", href: routes.crewPay }] };
+        }
+      }
+      case "work_hours": {
+        if (!author || !orgId) return { text: "Sign in to check crew hours." };
+        const choices = [{ label: "Open Crew pay", href: routes.crewPay }];
+        const roster = users.filter((user) => asOrgId(user.orgId) === orgId);
+        let uids = [author.uid];
+        let subject = "you";
+        if (teamError) return { text: "I couldn’t verify the crew roster. Try again when Crew pay is available.", choices };
+        if (command.scope === "team") {
+          if (!isAdmin) return { text: "Team hours are available to the owner. You can ask about your own hours.", choices };
+          uids = roster.filter((user) => user.uid !== author.uid).map((user) => user.uid);
+          subject = "the crew";
+        }
+        if (command.scope === "person") {
+          const person = normalize(command.person);
+          if (!isAdmin && person !== normalize(author.displayName)) return { text: "You can check your own hours here.", choices };
+          const full = roster.filter((user) => normalize(user.displayName) === person);
+          const matches = full.length ? full : roster.filter((user) => person && normalize(user.displayName).startsWith(`${person} `));
+          if (matches.length > 1) return { text: "Which crew member do you mean? Try their full name.", choices };
+          if (!matches.length) return { text: "I couldn’t find a crew member with that name.", choices };
+          uids = [matches[0].uid];
+          subject = matches[0].displayName;
+        }
+        try {
+          const period = workHoursPeriod(command, await getPaySchedule());
+          const [completed, edits] = await Promise.all([
+            fetchCompletedJobsBetween(period.start, period.end, orgId),
+            getTimeEditsForPeriod({ uid: author.uid, isOwner: isAdmin && command.scope !== "self", orgId }, dateKey(period.start), dateKey(period.end)),
+          ]);
+          return workHoursReply(subject, uids, completed, edits, period);
+        } catch {
+          return { text: "I couldn’t verify the jobs and time corrections right now. Try again when Crew pay is available.", choices };
+        }
+      }
+      case "expense_summary": {
+        if (!author || !orgId) return { text: "Sign in to check expenses." };
+        const choices = [{ label: "Open expenses", href: routes.expenses }];
+        const team = isAdmin && !command.own;
+        const schedule = { frequency: command.period === "week" ? "weekly" : "monthly", startsOn: 1 } as const;
+        const period = shiftPeriod(periodContaining(new Date(), schedule), command.previous ? -1 : 0, schedule);
+        try {
+          const expenses = await getExpensesForPeriod({ uid: author.uid, isOwner: team, orgId }, dateKey(period.start), dateKey(period.end));
+          const total = expenses.reduce((sum, expense) => sum + Math.round(expense.amount * 100), 0) / 100;
+          const span = `${format(period.start, "MMM d")}–${format(addDays(period.end, -1), "MMM d, yyyy")}`;
+          const summary = `${formatMoneyExact(total)} in ${expenses.length} ${expenses.length === 1 ? "expense" : "expenses"} ${team ? "logged for the business" : "you logged"}, ${span}.`;
+          const recent = expenses.slice(0, 5).map((expense) => `${expense.date} · ${expense.vendor || "Expense"} · ${formatMoneyExact(expense.amount)}`);
+          return { text: [summary, ...recent].join("\n"), choices };
+        } catch {
+          return { text: "I couldn’t verify expenses right now.", choices };
         }
       }
       case "needs_reply": {

@@ -2,7 +2,7 @@ import type { AssistantCommand } from "@/lib/crmAssistant";
 import { normalize } from "@/lib/search";
 
 type NaturalRead = Extract<AssistantCommand, {
-  kind: "balance" | "document_status" | "open_estimates" | "unpaid_invoices" | "jobs" | "followups";
+  kind: "balance" | "document_status" | "open_estimates" | "unpaid_invoices" | "jobs" | "followups" | "work_hours" | "expense_summary";
 }> | { kind: "needs_reply" };
 
 // A phrase can describe a question, a subject, and a filter in any order.
@@ -57,6 +57,11 @@ const JOB_WORDS = `
   crew docket doing job jobs lined looking open scheduled schedule service services site slate stacked
   start starting stop stops tomorrow visit visits work working
 `;
+const HOURS_WORDS = `
+  actual clock clocked crew far hour hours hrs last log logged pay period previous spent team
+  time timesheet timesheets total track tracked week work worked working
+`;
+const EXPENSE_WORDS = `business costs expense expenses incurred last log logged month previous recent receipts spend spending spent total week`;
 
 const FOLLOWUP = /\b(?:follow ups?|followups?|tasks?|reminders?|to dos?|todos?|checklists?)\b/;
 const FOLLOWUP_WORDS = `
@@ -110,6 +115,23 @@ export function parseNaturalAssistantRead(request: string): NaturalRead | null {
 
   const today = /\btoday\b/.test(question);
   const tomorrow = /\btomorrow\b/.test(question);
+  const hourPeriods = [...question.matchAll(/\b(this|last|previous) (week|pay period)\b/g)];
+  const namedHours = /^(?:how many (?:hours|hrs) did|what were the hours for) (.+?)(?: (?:work|log|clock))?(?: (?:this|last|previous) (?:week|pay period))?$/.exec(question);
+  if (hourPeriods.length <= 1 && /\b(?:hours|hrs)\b/.test(question) && !OUTGOING_PAYMENT.test(question) &&
+      !today && !tomorrow && !/\b(?:no|not|never|unpaid|yesterday|next|month|year|excluding|except)\b|\d/.test(question) &&
+      (onlyKnownWords(question, HOURS_WORDS) || (namedHours && /^[a-z]+(?: [a-z]+){0,2}$/.test(namedHours[1])))) {
+    const [, relative, period] = hourPeriods[0] ?? [];
+    const common = onlyKnownWords(question, HOURS_WORDS);
+    const scope = !common ? "person" : !/\b(?:team|crew|we|our|us)\b/.test(question) && /\b(?:i|my|mine)\b/.test(question) ? "self" : "team";
+    return { kind: "work_hours", scope, ...(scope === "person" ? { person: namedHours?.[1] } : {}), period: period === "pay period" ? "pay_period" : "week", previous: relative === "last" || relative === "previous" };
+  }
+  const expensePeriods = [...question.matchAll(/\b(this|last|previous) (week|month)\b/g)];
+  if (expensePeriods.length <= 1 && /\b(?:expenses?|spending|spend|spent)\b/.test(question) && onlyKnownWords(question, EXPENSE_WORDS) &&
+      !today && !tomorrow && !/\b(?:no|not|unpaid|without|excluding)\b/.test(question) &&
+      /^(?:check|review|show|list|what|how|do (?:i|we)|could (?:you|i)|(?:my|our) )\b/.test(question)) {
+    return { kind: "expense_summary", own: /\b(?:my|i|mine)\b/.test(question) && !/\b(?:we|our|business)\b/.test(question),
+      period: expensePeriods[0]?.[2] === "week" ? "week" : "month", previous: /^(?:last|previous)$/.test(expensePeriods[0]?.[1] ?? "") };
+  }
 
   if (ESTIMATE.test(question) && onlyKnownWords(question, ESTIMATE_WORDS) && !today && !SPECIFIC_TIME.test(question)) {
     const pendingApproval = PENDING_APPROVAL.test(question);

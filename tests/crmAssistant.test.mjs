@@ -3,8 +3,9 @@ import test from "node:test";
 
 import { readFileSync } from "node:fs";
 import { routes } from "../lib/routes.ts";
-import { documentStatusReply, payStatusReply } from "../lib/assistantRecords.ts";
-import { matchClientQuestion, parseClientQuestion } from "../lib/assistantClientQuestions.ts";
+import { documentStatusReply, payStatusReply, workHoursPeriod, workHoursReply } from "../lib/assistantRecords.ts";
+import { matchClientQuestion, parseClientQuestion, streetSearchText } from "../lib/assistantClientQuestions.ts";
+import { parseNaturalAssistantRead } from "../lib/assistantNaturalRead.ts";
 import { parseReceiptText, receiptImageProblem } from "../lib/receiptScan.ts";
 import {
   ASSISTANT_DESTINATIONS,
@@ -76,6 +77,30 @@ test("partial and misspelled client names cannot silently choose another record"
   assert.deepEqual(matchClientQuestion(parseClientQuestion("Alicia Jones’s address"), people), { ids: [], needsSelection: false });
   assert.equal(parseClientQuestion("And their phone number?").contextual, true);
   assert.equal(parseClientQuestion("What's Will Best's address?").contextual, false);
+});
+
+test("street search treats common abbreviation and spoken suffix spellings alike", () => {
+  assert.equal(streetSearchText("8213 Sample Court"), streetSearchText("8213 sample ct."));
+  assert.equal(streetSearchText("42 Example Avenue"), streetSearchText("42 example ave"));
+});
+
+test("crew hours count finished jobs and approved corrections in the requested week", () => {
+  const stamp = (day, hour) => ({ toMillis: () => new Date(2026, 11, day, hour).getTime() });
+  const complete = { status: "complete", price: 100, completedAt: stamp(8, 10), startedAt: stamp(8, 8), finishedAt: stamp(8, 10), scheduledStart: stamp(1, 8), scheduledEnd: stamp(1, 12), assignedTo: ["one", "two", "owner"] };
+  const jobs = [complete, { ...complete, status: "scheduled" }, { ...complete, completedAt: stamp(6, 12) }];
+  const edits = [
+    { uid: "one", date: "2026-12-08", minutes: 30, approved: true },
+    { uid: "one", date: "2026-12-08", minutes: 540, approved: false },
+    { uid: "one", date: "2026-12-14", minutes: 540, approved: true },
+    { uid: "two", date: "2026-12-08", minutes: -180, approved: true },
+  ];
+  const command = parseNaturalAssistantRead("What is the total hours for the team this week?");
+  assert.equal(command.scope, "team");
+  const period = workHoursPeriod(command, { frequency: "biweekly", startsOn: 1 }, new Date(2026, 11, 10));
+  assert.match(workHoursReply("the crew", ["one", "two"], jobs, edits, period).text, /^2\.5 hours logged for the crew, Dec 7–Dec 13/);
+  assert.deepEqual(parseNaturalAssistantRead("How many hours did Dana work?"), { kind: "work_hours", scope: "person", person: "dana", period: "week", previous: false });
+  assert.deepEqual(parseNaturalAssistantRead("Check my expenses"), { kind: "expense_summary", own: true, period: "month", previous: false });
+  assert.equal(parseNaturalAssistantRead("Check my expenses this week and last month"), null);
 });
 
 test("an overdue balance excludes invoices due today, paid invoices, and drafts", () => {

@@ -42,6 +42,8 @@ export type AssistantCommand =
   | { kind: "unpaid_invoices"; overdue: boolean }
   | { kind: "document_status"; number: string; documentKind: "invoice" | "estimate" }
   | { kind: "pay_status"; person: string; week: "last" | "this"; dateBasis: "payment" | "work"; hours?: number }
+  | { kind: "work_hours"; scope: "team" | "self" | "person"; person?: string; period: "week" | "pay_period"; previous: boolean }
+  | { kind: "expense_summary"; own: boolean; period: "week" | "month"; previous: boolean }
   | { kind: "new_task"; title: string; day: "today" | "tomorrow" }
   | { kind: "finish_task"; query: string }
   | { kind: "new_client" }

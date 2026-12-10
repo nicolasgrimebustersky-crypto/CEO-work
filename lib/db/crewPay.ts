@@ -32,7 +32,7 @@ import {
 import { isDemoMode } from "@/lib/demo/enabled";
 import * as demo from "@/lib/demo/store";
 import { COLLECTIONS, getDb, getFirebaseStorage } from "@/lib/firebase";
-import { DEFAULT_ORG_ID } from "@/lib/org";
+import { asOrgId, DEFAULT_ORG_ID } from "@/lib/org";
 import type { Author } from "@/lib/types";
 
 /**
@@ -119,6 +119,7 @@ export async function removeW9File(file: W9File): Promise<void> {
 const EDITS = COLLECTIONS.timeEdits;
 
 export interface StoredTimeEdit extends TimeEdit {
+  orgId: string;
   jobId: string | null;
   createdAt: Timestamp;
   createdBy: string;
@@ -129,6 +130,7 @@ export interface StoredTimeEdit extends TimeEdit {
 export function toTimeEdit(id: string, data: DocumentData): StoredTimeEdit {
   return {
     id,
+    orgId: asOrgId(data.orgId),
     uid: typeof data.uid === "string" ? data.uid : "",
     date: typeof data.date === "string" ? data.date : "1970-01-01",
     minutes: typeof data.minutes === "number" && Number.isFinite(data.minutes) ? data.minutes : 0,
@@ -163,6 +165,20 @@ export function subscribeTimeEdits(
     (snap) => onChange(newestEdits(snap.docs.map((d) => toTimeEdit(d.id, d.data())))),
     (error) => onError?.(error),
   );
+}
+
+/** A fresh payroll summary must account for authorized time corrections. */
+export async function getTimeEditsForPeriod(viewer: { uid: string; isOwner: boolean; orgId: string }, start: string, end: string): Promise<StoredTimeEdit[]> {
+  const visible = (edit: StoredTimeEdit) => edit.orgId === viewer.orgId && (viewer.isOwner || edit.uid === viewer.uid) && edit.date >= start && edit.date < end;
+  if (isDemoMode) {
+    return demo.rows<Record<string, unknown>>(EDITS).map((row) => toTimeEdit(String(row.id), row)).filter(visible);
+  }
+  const base = collection(getDb(), EDITS);
+  const edits = viewer.isOwner
+    ? query(base, where("date", ">=", start), where("date", "<", end))
+    : query(base, where("uid", "==", viewer.uid));
+  const snapshot = await getDocsFromServer(edits);
+  return snapshot.docs.map((entry) => toTimeEdit(entry.id, entry.data())).filter(visible);
 }
 
 /**

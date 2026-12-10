@@ -1,6 +1,6 @@
 "use client";
 
-import { doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
+import { doc, getDocFromServer, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
 // setDoc with { merge: true } throughout: each section saves only itself.
 import { useEffect, useState } from "react";
 
@@ -144,6 +144,12 @@ function asPaySchedule(raw: unknown): PaySchedule {
 }
 
 /** How often the crew is paid. Shared, so everyone's "this pay period" is the same dates. */
+export async function getPaySchedule(): Promise<PaySchedule> {
+  if (isDemoMode) return asPaySchedule(demo.get<Record<string, unknown>>(COLLECTIONS.settings, DOC_ID)?.paySchedule);
+  const snapshot = await getDocFromServer(doc(getDb(), COLLECTIONS.settings, DOC_ID));
+  return asPaySchedule(snapshot.data()?.paySchedule);
+}
+
 export function usePaySchedule(): PaySchedule {
   const [schedule, setSchedule] = useState<PaySchedule>(DEFAULT_SCHEDULE);
   useEffect(() => {

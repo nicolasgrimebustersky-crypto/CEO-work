@@ -4,6 +4,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocsFromServer,
   onSnapshot,
   query,
   where,
@@ -125,6 +126,18 @@ export function subscribeExpenses(
       onChange(sorted(snap.docs.map((d: QueryDocumentSnapshot<DocumentData>) => toExpense(d.id, d.data())))),
     (error) => onError?.(error),
   );
+}
+
+export async function getExpensesForPeriod(viewer: { uid: string; isOwner: boolean; orgId: string }, start: string, end: string): Promise<Expense[]> {
+  const visible = (expense: Expense) => expense.orgId === viewer.orgId && (viewer.isOwner || expense.createdBy === viewer.uid) && expense.date >= start && expense.date < end;
+  if (isDemoMode) {
+    return sorted(demo.rows<Record<string, unknown>>(COLLECTION).map((row) => toExpense(String(row.id), row)).filter(visible));
+  }
+  const base = collection(getDb(), COLLECTION);
+  const q = viewer.isOwner ? query(base, where("date", ">=", start), where("date", "<", end))
+    : query(base, where("createdBy", "==", viewer.uid));
+  const snapshot = await getDocsFromServer(q);
+  return sorted(snapshot.docs.map((entry) => toExpense(entry.id, entry.data())).filter(visible));
 }
 
 /** A fresh id, so a receipt can be uploaded under it before the record exists. */

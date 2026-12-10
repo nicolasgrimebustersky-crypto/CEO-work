@@ -192,10 +192,12 @@ export interface PeriodPay {
   gross: number;
 }
 
-/**
- * What one person earned in a period at their rate, plus any overtime
- * premium (overtimeFor). Hours are never below zero.
- */
+/** Add approved corrections using the same rounding and zero floor as Crew pay. */
+export function hoursWithCorrections(hours: number, approvedMinutes: number): number {
+  return Math.max(0, Math.round((Math.max(0, hours) + approvedMinutes / 60) * 100) / 100);
+}
+
+/** What one person earned in a period, including any overtime premium. */
 export function periodPay(
   person: PersonPay,
   work: PeriodWork,
@@ -203,7 +205,7 @@ export function periodPay(
   overtime: Overtime = NO_OVERTIME,
 ): PeriodPay {
   const tapHours = Math.max(0, work.hours);
-  const hours = Math.max(0, Math.round((tapHours + edits.approved / 60) * 100) / 100);
+  const hours = hoursWithCorrections(tapHours, edits.approved);
   const jobs = Math.max(0, work.jobs);
   const revenue = Math.max(0, work.revenue);
   const gross =

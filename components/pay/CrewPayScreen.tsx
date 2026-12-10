@@ -1,6 +1,6 @@
 "use client";
 
-import { format } from "date-fns";
+import { addDays, format } from "date-fns";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useTeam } from "@/components/providers/TeamProvider";
@@ -46,9 +46,10 @@ import {
   type StoredPayRun,
   type StoredTimeEdit,
 } from "@/lib/db/crewPay";
-import { fetchJobsBetween } from "@/lib/db/jobs";
+import { fetchCompletedJobsBetween } from "@/lib/db/jobs";
 import { usePaySchedule } from "@/lib/db/settings";
 import { formatMoneyExact } from "@/lib/format";
+import { asOrgId } from "@/lib/org";
 import { dailyWork, periodContaining, periodSummary, shiftPeriod } from "@/lib/payPeriods";
 import type { Job } from "@/lib/types";
 
@@ -76,8 +77,9 @@ function rateText(p: PersonPay): string {
  * to fix them (which the owner approves), and what they have been paid.
  */
 export function CrewPayScreen() {
-  const { users, author, isAdmin } = useTeam();
+  const { users, author, isAdmin, me } = useTeam();
   const uid = author?.uid ?? "";
+  const orgId = me ? asOrgId(me.orgId) : null;
   const schedule = usePaySchedule();
   const [steps, setSteps] = useState(0);
   const period = useMemo(() => shiftPeriod(periodContaining(new Date(), schedule), steps, schedule), [schedule, steps]);
@@ -86,19 +88,22 @@ export function CrewPayScreen() {
   const lastDay = new Date(period.end.getTime() - 1);
 
   const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [jobsError, setJobsError] = useState(false);
   const [edits, setEdits] = useState<StoredTimeEdit[]>([]);
   const [runs, setRuns] = useState<StoredPayRun[]>([]);
   const [note, setNote] = useState<string | null>(null);
 
   useEffect(() => {
     setJobs(null);
-    // A job is paid in the period it was finished; look back far enough for
-    // one scheduled earlier and finished late.
-    const from = new Date(period.start.getTime() - 14 * 86_400_000);
-    fetchJobsBetween(from, period.end)
-      .then(setJobs)
-      .catch(() => setJobs([]));
-  }, [period.start, period.end]);
+    setJobsError(false);
+    if (!orgId) return;
+    let current = true;
+    // Include the start of the workweek when a pay period starts midweek.
+    fetchCompletedJobsBetween(addDays(period.start, -7), period.end, orgId, false)
+      .then((rows) => { if (current) setJobs(rows); })
+      .catch(() => { if (current) setJobsError(true); });
+    return () => { current = false; };
+  }, [orgId, period.start, period.end]);
 
   useEffect(() => {
     if (!uid) return;
@@ -112,10 +117,8 @@ export function CrewPayScreen() {
   }, [uid, isAdmin]);
 
   // The owner pays the crew, not themselves: an owner's draw isn't payroll.
-  const people = useMemo(
-    () => (isAdmin ? users.filter((u) => u.uid !== uid) : users.filter((u) => u.uid === uid)),
-    [users, uid, isAdmin],
-  );
+  const people = useMemo(() => users.filter((user) => asOrgId(user.orgId) === orgId &&
+    (isAdmin ? user.uid !== uid : user.uid === uid)), [users, orgId, uid, isAdmin]);
   const rows = useMemo(
     () => periodSummary(people.map((p) => p.uid), jobs ?? [], [], period),
     [people, jobs, period],
@@ -123,11 +126,11 @@ export function CrewPayScreen() {
   const pending = edits.filter((e) => !e.approved);
 
   // Overtime goes by the workweek, which can begin up to six days before the
-  // period does; the jobs fetched above reach back 14 days.
+  // period does; the jobs fetched above reach back one week.
   const weekStartsOn =
     schedule.frequency === "weekly" || schedule.frequency === "biweekly" ? schedule.startsOn : 0;
   const workWindow = useMemo(
-    () => ({ start: new Date(period.start.getTime() - 7 * 86_400_000), end: period.end }),
+    () => ({ start: addDays(period.start, -7), end: period.end }),
     [period.start, period.end],
   );
   const daysFor = (personUid: string) => {
@@ -199,10 +202,10 @@ export function CrewPayScreen() {
           </section>
         ) : null}
 
-        {jobs === null ? <p className="mt-4 text-sm font-semibold text-muted">Loading the period&apos;s jobs…</p> : null}
+        {jobs === null ? <p className="mt-4 text-sm font-semibold text-muted">{jobsError ? "Couldn’t load completed jobs for this period." : "Loading the period’s jobs…"}</p> : null}
 
         <ul className="mt-4 flex flex-col gap-3">
-          {rows.map((row) => (
+          {jobs !== null && rows.map((row) => (
             <PersonCard
               key={row.uid}
               uid={row.uid}
@@ -219,7 +222,7 @@ export function CrewPayScreen() {
               onNote={setNote}
             />
           ))}
-          {rows.length === 0 ? (
+          {jobs !== null && rows.length === 0 ? (
             <li className="rounded-2xl border border-line bg-surface-2 p-3 text-sm font-semibold text-muted">
               No one on the crew yet. Approve people on the Account screen and they appear here.
             </li>

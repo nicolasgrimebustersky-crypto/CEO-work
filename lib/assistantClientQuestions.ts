@@ -21,6 +21,12 @@ const filler = new Set(("a an and about again am any are at be been best can cli
   "see she show tell the their theirs them they this to up want was we were what whats when where which will with would you your " +
   "listed file right now currently need find look lookup").split(" "));
 
+const streetType: Record<string, string> = { avenue: "ave", boulevard: "blvd", circle: "cir", court: "ct", drive: "dr", lane: "ln", parkway: "pkwy", place: "pl", road: "rd", street: "st", terrace: "ter" };
+
+export function streetSearchText(text: string): string {
+  return normalize(text).split(" ").map((word) => Object.hasOwn(streetType, word) ? streetType[word] : word).join(" ");
+}
+
 function reference(text: string): string {
   return text.trim().split(/\s+/).filter((word) => !filler.has(word)).join(" ");
 }

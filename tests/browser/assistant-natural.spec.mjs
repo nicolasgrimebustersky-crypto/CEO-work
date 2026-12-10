@@ -24,13 +24,14 @@ async function ask(page, request) {
   return { reply, answer: reply.locator(":scope > p").first() };
 }
 
-async function addDemoClient(page, { first, last, address }) {
+async function addDemoClient(page, { first, last, address, note }) {
   const { reply } = await ask(page, "Add a client");
   await reply.getByRole("button", { name: "Add client", exact: true }).click();
   const form = page.getByRole("dialog", { name: "Add someone" });
   await form.getByLabel("First name").fill(first);
   await form.getByLabel("Last name").fill(last);
   await form.getByLabel("Address", { exact: true }).fill(address);
+  if (note) await form.getByLabel("Notes", { exact: true }).fill(note);
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await expect(form).toBeHidden();
   await openAssistant(page);
@@ -169,4 +170,65 @@ test("does not answer a different date when the requested date is unsupported", 
   const { reply, answer } = await ask(page, "Which jobs are on my schedule next Friday?");
   await expect(answer).toContainText(/couldn[’']t match|which date|next friday/i);
   await expect(reply).not.toContainText(/December 9|Dev Castellano/);
+});
+
+test("street lookup matches a spoken street suffix against an abbreviated address", async ({ page }) => {
+  const { reply, answer } = await ask(page, "Find Elm Hollow Court");
+  await expect(answer).toContainText("1 matching record");
+  await expect(reply.getByRole("link", { name: /Ray Whitfield/ })).toHaveAttribute("href", /id=d-whitfield$/);
+  await expect(reply).toContainText("77 Elm Hollow Ct");
+});
+
+for (const [request, hours, start, end] of [
+  ["How many hours did the team work this week", /\b1\.5 hours logged\b/i, /\bDec(?:ember)?\.?\s+7\b/i, /\b13\b/],
+  ["How many hours did we log last week?", /\b(?:0 hours logged|no hours (?:were )?logged)\b/i, /\bNov(?:ember)?\.?\s+30\b/i, /\bDec(?:ember)?\.?\s+6\b/i],
+]) {
+  test(`answers with the crew's logged hours and date range · ${request}`, async ({ page }) => {
+    const { answer, reply } = await ask(page, request);
+    await expect(answer).toContainText(hours);
+    await expect(answer).toContainText(start);
+    await expect(answer).toContainText(end);
+    await expect(reply.getByRole("link", { name: /crew pay/i })).toHaveAttribute("href", "/pay");
+  });
+}
+
+test("finds a newly saved client by their unique first name", async ({ page }) => {
+  await addDemoClient(page, { first: "Casey", last: "Sample", address: sampleAddress });
+  const { answer } = await ask(page, "What’s caseys address");
+  await expect(answer).toContainText("Casey Sample");
+  await expect(answer).toContainText(sampleAddress);
+});
+
+test("named hours without a date use the current workweek", async ({ page }) => {
+  const { answer, reply } = await ask(page, "How many hours did Dana work");
+  await expect(answer).toContainText(/\bDana\b/i);
+  await expect(answer).toContainText(/\b1\.5 hours logged\b/i);
+  await expect(answer).toContainText(/\bDec(?:ember)?\.?\s+7\b/i);
+  await expect(answer).toContainText(/\b13\b/);
+  await expect(reply.getByRole("link", { name: /crew pay/i })).toHaveAttribute("href", "/pay");
+});
+
+test("checking my expenses summarizes a saved expense and opens the ledger", async ({ page }) => {
+  const { reply: entry } = await ask(page, "Add an expense");
+  await entry.getByRole("button", { name: "Record expense", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Add an expense" });
+  await form.getByRole("textbox", { name: "Amount", exact: true }).fill("24.75");
+  await form.getByLabel("Where", { exact: true }).fill("Demo Supply");
+  await form.getByLabel("Date paid", { exact: true }).fill("2026-12-09");
+  await form.getByRole("button", { name: "Save expense", exact: true }).click();
+  await expect(form).toBeHidden();
+  await openAssistant(page);
+
+  const { answer, reply } = await ask(page, "Check my expenses");
+  await expect(answer).toContainText("$24.75");
+  await expect(reply.getByRole("link", { name: /expenses/i })).toHaveAttribute("href", /\/expenses(?:\?|$)/);
+});
+
+test("an exact first-name lookup ranks above a mention in another client's notes", async ({ page }) => {
+  await addDemoClient(page, { first: "Casey", last: "Sample", address: sampleAddress });
+  await addDemoClient(page, {
+    first: "Jamie", last: "Beacon", address: "54 Demo Fixture Ln, Louisville, KY 40202", note: "Spoke to Casey about the project.",
+  });
+  const { reply } = await ask(page, "Find Casey");
+  await expect(reply.getByRole("link").first()).toContainText("Casey Sample");
 });
