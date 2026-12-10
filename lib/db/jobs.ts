@@ -198,6 +198,17 @@ export async function fetchCompletedJobsBetween(from: Date, to: Date, orgId: str
   return snapshot.docs.map(toJob).filter((job) => job.orgId === orgId);
 }
 
+/** Receipts belong to the day payment landed, even for a job booked the prior year. */
+export async function fetchPaidJobsBetween(from: Date, to: Date, orgId: string): Promise<Job[]> {
+  if (isDemoMode) return demo.rows<Job>(COLLECTIONS.jobs).filter((job) => {
+    const at = job.paidAt?.toMillis();
+    return job.orgId === orgId && at != null && at >= from.getTime() && at < to.getTime();
+  });
+  const snapshot = await getDocsFromServer(query(collection(getDb(), COLLECTIONS.jobs),
+    where("paidAt", ">=", Timestamp.fromDate(from)), where("paidAt", "<", Timestamp.fromDate(to))));
+  return snapshot.docs.map(toJob).filter((job) => job.orgId === orgId);
+}
+
 /** Revenue actually earned from a customer: completed jobs only. */
 export function completedRevenue(jobs: Job[]): number {
   return jobs

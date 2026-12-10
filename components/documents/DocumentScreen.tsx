@@ -15,6 +15,8 @@ import { Chip } from "@/components/ui/Chips";
 import { Sheet } from "@/components/ui/Sheet";
 import { Spinner } from "@/components/ui/Spinner";
 import { advancePipeline, setPipelineStage } from "@/lib/db/customers";
+import { readAssistantEstimate } from "@/lib/assistantEstimate";
+import { priceItems, subtotalForTotal } from "@/lib/estimateDraft";
 import {
   chooseDocumentPackage,
   convertToInvoice,
@@ -109,12 +111,14 @@ export function DocumentScreen() {
   const documentId = params.get("id") ?? "";
   const newKind = params.get("new") as DocumentKind | null;
   const presetCustomer = params.get("customer") ?? "";
+  const assistantDraftId = params.get("assistantDraft") ?? "";
 
   const router = useRouter();
   const { byId, loading } = useDocuments();
   const { byId: customersById } = useCustomers();
   const { byId: jobsById } = useJobs();
   const { author } = useTeam();
+  const authorUid = assistantDraftId ? author?.uid : undefined;
   const salesTax = useSalesTaxSettings();
   const notify = useNotify();
 
@@ -147,11 +151,22 @@ export function DocumentScreen() {
   // backing out of one leaves nothing behind.
   useEffect(() => {
     if (!isNew || !newKind) return;
-    setDraft(emptyDraft(newKind, presetCustomer, salesTax.defaultRatePct));
+    if (assistantDraftId && !authorUid) return;
+    const initial = emptyDraft(newKind, presetCustomer, salesTax.defaultRatePct);
+    const seed = newKind === "estimate" && assistantDraftId && authorUid
+      ? readAssistantEstimate(assistantDraftId, authorUid, presetCustomer) : undefined;
+    if (seed) {
+      const subtotal = subtotalForTotal(seed.total, salesTax.defaultRatePct);
+      initial.serviceType = seed.service;
+      initial.serviceTypes = [seed.service];
+      initial.lines = priceItems(seed.lines.map((name) => ({ name, description: "", share: 1 / seed.lines.length })), subtotal)
+        .map((line) => ({ id: newLineId(), name: line.name, description: line.description, quantity: "1", unitPrice: line.unitPrice.toFixed(2), taxable: true, discountPct: "", package: "" }));
+    }
+    setDraft(initial);
     setEditing(true);
     // Settings arriving after the draft opened must not wipe what was typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isNew, newKind, presetCustomer]);
+  }, [isNew, newKind, presetCustomer, assistantDraftId, authorUid]);
 
   const customer =
     customersById.get(draft?.customerId ?? document?.customerId ?? "") ?? null;

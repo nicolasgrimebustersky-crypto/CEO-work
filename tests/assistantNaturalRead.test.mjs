@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { naturalAssistantSearchQuery, parseNaturalAssistantRead } from "../lib/assistantNaturalRead.ts";
+import { calendarRange, calendarRangeReply } from "../lib/assistantSchedule.ts";
+import { dayKey } from "../lib/schedule.ts";
 
 const readCases = [
   ["Could you tell me which estimates are waiting for a decision?", { kind: "open_estimates", viewed: "any" }],
@@ -27,6 +29,14 @@ const readCases = [
   ["Good morning, please give me today's job schedule.", { kind: "jobs", day: "today" }],
   ["Any appointments booked for tomorrow?", { kind: "jobs", day: "tomorrow" }],
   ["Schedule for tomorrow", { kind: "jobs", day: "tomorrow" }],
+  ["what jobs do i have for the next month", { kind: "calendar_range", period: "rolling_month", measure: "jobs" }],
+  ["what jobs are lined up next week", { kind: "calendar_range", period: "next_week", measure: "jobs" }],
+  ["how many days are we busy this week", { kind: "calendar_range", period: "this_week", measure: "busy_days" }],
+  ["How many appointments did we have last week?", { kind: "calendar_range", period: "last_week", measure: "jobs" }],
+  ["What is on the calendar this month?", { kind: "calendar_range", period: "this_month", measure: "jobs" }],
+  ["Show the jobs scheduled for next month", { kind: "calendar_range", period: "next_month", measure: "jobs" }],
+  ["What bookings did we have last month?", { kind: "calendar_range", period: "last_month", measure: "jobs" }],
+  ["Could you tell me which days are booked next week?", { kind: "calendar_range", period: "next_week", measure: "busy_days" }],
   ["Can you see if there are any tasks left on our checklist?", { kind: "followups", filter: "open" }],
   ["How many to-dos haven't been completed yet?", { kind: "followups", filter: "open" }],
   ["Which tasks do I need to finish today?", { kind: "followups", filter: "due" }],
@@ -68,6 +78,10 @@ const unresolved = [
   "What jobs are on both today and tomorrow?",
   "Schedule a job today",
   "Cancel all appointments for tomorrow",
+  "Schedule a job for next month",
+  "What jobs are we doing next week and next month?",
+  "What jobs are lined up next week for Casey Sample?",
+  "How many days are we busy this week excluding Friday?",
   "Which follow-ups are done?",
   "What completed tasks were due today?",
   "Which tasks were due yesterday?",
@@ -99,3 +113,54 @@ for (const [query, expected] of searchCases) {
     assert.equal(naturalAssistantSearchQuery(query), expected);
   });
 }
+
+test("calendar periods use the same Sunday week boundaries as the CRM calendar", () => {
+  const now = new Date(2026, 11, 10, 16);
+  for (const [period, first, end] of [
+    ["this_week", "2026-12-06", "2026-12-13"],
+    ["next_week", "2026-12-13", "2026-12-20"],
+    ["last_week", "2026-11-29", "2026-12-06"],
+    ["this_month", "2026-12-01", "2027-01-01"],
+    ["next_month", "2027-01-01", "2027-02-01"],
+    ["last_month", "2026-11-01", "2026-12-01"],
+    ["rolling_month", "2026-12-10", "2027-01-10"],
+  ]) {
+    const range = calendarRange(period, now);
+    assert.deepEqual([dayKey(range.start), dayKey(range.end)], [first, end], period);
+    assert.equal(range.start.getHours(), 0, period);
+    assert.equal(range.end.getHours(), 0, period);
+  }
+});
+
+function bookedJob(id, start, status = "scheduled") {
+  const scheduledStart = { toMillis: () => start.getTime(), toDate: () => start };
+  return { id, customerId: id, scheduledStart, status, serviceType: "pressure_washing" };
+}
+
+test("busy days count unique local dates with booked work and the job choices follow time order", () => {
+  const now = new Date(2026, 11, 10, 16);
+  const jobs = [
+    bookedJob("monday-job", new Date(2026, 11, 7, 9), "complete"),
+    bookedJob("previous-week", new Date(2026, 11, 5, 23, 59)),
+    bookedJob("cancelled-job", new Date(2026, 11, 9, 11), "cancelled"),
+    bookedJob("sunday-second", new Date(2026, 11, 6, 12)),
+    bookedJob("sunday-first", new Date(2026, 11, 6)),
+    bookedJob("next-week", new Date(2026, 11, 13)),
+  ];
+  const reply = calendarRangeReply(parseNaturalAssistantRead("how many days are we busy this week"), jobs, new Map(), now);
+  assert.equal(reply.text, "2 busy days from Dec 6–Dec 12, 2026, with 3 jobs on the calendar.");
+  assert.deepEqual(reply.choices.slice(0, -1).map(({ overlay }) => overlay.jobId), ["sunday-first", "sunday-second", "monday-job"]);
+  assert.equal(reply.choices.at(-1).href, "/schedule");
+});
+
+test("a rolling month lists only jobs between today and the same date next month", () => {
+  const now = new Date(2026, 11, 10, 16);
+  const jobs = [
+    bookedJob("before-rolling", new Date(2026, 11, 9, 15)),
+    bookedJob("last-day", new Date(2027, 0, 9, 17)),
+    bookedJob("past-rolling", new Date(2027, 0, 10)),
+  ];
+  const reply = calendarRangeReply(parseNaturalAssistantRead("what jobs do i have for the next month"), jobs, new Map(), now);
+  assert.equal(reply.text, "1 job on the calendar from Dec 10, 2026–Jan 9, 2027.");
+  assert.equal(reply.choices[0].overlay.jobId, "last-day");
+});

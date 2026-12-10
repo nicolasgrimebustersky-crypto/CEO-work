@@ -36,11 +36,13 @@ export function NewCustomerSheet({
   open,
   onClose,
   onCreated,
+  initialContact,
 }: {
   open: boolean;
   onClose: () => void;
   /** Given the new id, so the caller can open the record it just made. */
   onCreated?: (id: string) => void;
+  initialContact?: { firstName: string; lastName: string; phone: string; address: string };
 }) {
   const { author } = useTeam();
   const notify = useNotify();
@@ -60,18 +62,18 @@ export function NewCustomerSheet({
 
   useEffect(() => {
     if (!open) return;
-    setFirstName("");
-    setLastName("");
-    setPhone("");
+    setFirstName(initialContact?.firstName ?? "");
+    setLastName(initialContact?.lastName ?? "");
+    setPhone(initialContact?.phone ?? "");
     setEmail("");
-    setAddress("");
+    setAddress(initialContact?.address ?? "");
     setStatus("lead");
     setServiceTypes([]);
     setPropertyType("residential");
     setSites([]);
     setNote("");
     setError(null);
-  }, [open]);
+  }, [open, initialContact]);
 
   const entry = { firstName, lastName, phone, email, address };
   const problem = customerEntryProblem(entry);

@@ -10,6 +10,12 @@ import { useServices } from "@/components/providers/ServicesProvider";
 import { useTasks } from "@/components/providers/TasksProvider";
 import { useTeam } from "@/components/providers/TeamProvider";
 import { apiUrl } from "@/lib/apiBase";
+import { draftRecipientFollowUp, parseDetailedEstimate, stageAssistantEstimate, type AssistantContact, type AssistantDraftRequest, type EstimateDetails } from "@/lib/assistantEstimate";
+import { answerAssistantAssetRead, parseAssistantAssetRead } from "@/lib/assistantAssetReads";
+import { incomingTextsReply, parseAssistantBusinessRead, taxSnapshotReply, taxSnapshotYear } from "@/lib/assistantBusinessReads";
+import { MAX_CAMPAIGN_MESSAGE, parseAssistantCampaign, stageAssistantCampaign } from "@/lib/assistantCampaign";
+import { calendarRangeReply } from "@/lib/assistantSchedule";
+import { parseAssistantReviewRequest, prepareAssistantReviewRequest } from "@/lib/assistantReview";
 import { matchClientQuestion, parseClientQuestion, streetSearchText, type ClientFactSelection } from "@/lib/assistantClientQuestions";
 import { naturalAssistantSearchQuery, parseNaturalAssistantRead } from "@/lib/assistantNaturalRead";
 import { normalizeShortcut, type AssistantChange, type AssistantProfile } from "@/lib/assistantProfile";
@@ -27,7 +33,8 @@ import { addNote } from "@/lib/db/customers";
 import { dateKey } from "@/lib/crewPay";
 import { getPayRuns, getTimeEditsForPeriod } from "@/lib/db/crewPay";
 import { getExpensesForPeriod } from "@/lib/db/expenses";
-import { fetchCompletedJobsBetween } from "@/lib/db/jobs";
+import { getUnmatchedMessages } from "@/lib/db/inboundSms";
+import { fetchCompletedJobsBetween, fetchPaidJobsBetween } from "@/lib/db/jobs";
 import { getPaySchedule, usePaySchedule } from "@/lib/db/settings";
 import { createTask, setTaskDone } from "@/lib/db/tasks";
 import { isDemoMode } from "@/lib/demo/enabled";
@@ -45,11 +52,11 @@ import { servicesLabel } from "@/lib/serviceText";
 import { MAX_TITLE, daysUntil, presetDue } from "@/lib/tasks";
 
 export type AssistantOverlay =
-  | { kind: "new_client" }
+  | { kind: "new_client"; contact?: AssistantContact; draft?: AssistantDraftRequest }
   | { kind: "new_expense"; receipt?: ReceiptDraft }
   | { kind: "job"; jobId?: string; customerId?: string }
   | { kind: "payment"; documentId: string }
-  | { kind: "text"; customerId: string; body: string }
+  | { kind: "text"; customerId: string; body: string; reviewJobId?: string }
   | { kind: "edit_client" | "lead_stage"; customerId: string };
 
 export interface AssistantChoice {
@@ -60,12 +67,15 @@ export interface AssistantChoice {
   change?: AssistantChange;
   attachReceipt?: true;
   clientFacts?: ClientFactSelection;
+  estimateDraft?: { customerId: string; details: EstimateDetails };
+  campaignMessage?: string;
 }
 
 export interface AssistantReply {
   text: string;
   choices?: AssistantChoice[];
   clientId?: string;
+  pendingDraft?: AssistantDraftRequest;
 }
 
 async function routeWithGemini(phrase: string, signal: AbortSignal) {
@@ -246,9 +256,6 @@ export function useCrmAssistant(profile: AssistantProfile) {
     if (command.kind === "schedule" && !command.query) {
       return { text: "Open the job form to select a client, date, and service.", choices: [{ label: "Schedule a job", overlay: { kind: "job" } }] };
     }
-    if ((command.kind === "estimate" || command.kind === "invoice") && !command.query) {
-      return { text: "Open your new draft and choose a client.", choices: [{ label: `New ${command.kind}`, href: routes.newDocument(command.kind) }] };
-    }
     const choices = clients.flatMap((customer): AssistantChoice[] => {
       const label = customerName(customer);
       const detail = customer.address || undefined;
@@ -265,9 +272,6 @@ export function useCrmAssistant(profile: AssistantProfile) {
         case "email":
           return customer.propertyType === "commercial" && customer.email
             ? [{ label, detail, href: routes.customerEmail(customer.id) }] : [];
-        case "estimate":
-        case "invoice":
-          return [{ label, detail, href: routes.newDocument(command.kind, customer.id) }];
         default:
           return [];
       }
@@ -284,6 +288,68 @@ export function useCrmAssistant(profile: AssistantProfile) {
     };
   }
 
+  function draftReply(request: AssistantDraftRequest): AssistantReply {
+    if (!orgId || customersLoading || customersError) return { text: customersError ?? teamError ?? "Your client records are still loading." };
+    const { documentKind, details } = request;
+    const title = documentKind === "estimate" ? "estimate" : "invoice";
+    const emptyChoice = { label: `New ${title}`, href: routes.newDocument(documentKind) };
+    if (!request.query) return {
+      text: `Who is the ${title} for? Tell me the client’s name or choose them in the draft.`,
+      choices: details ? [] : [emptyChoice], pendingDraft: request,
+    };
+    const prepared = request.contact ? request : draftRecipientFollowUp(`for ${request.query}`, request) ?? request;
+    const { ids } = matchClientQuestion({ reference: normalize(request.query), text: normalize(request.query) }, customers);
+    if (!ids.length) return {
+      text: `I couldn’t find that client. Review their contact details to add them and continue to the ${title}.`,
+      choices: [{ label: "Review new client", overlay: { kind: "new_client", contact: prepared.contact, draft: prepared } }, ...(details ? [] : [emptyChoice])],
+      pendingDraft: prepared,
+    };
+    const summary = details ? `${formatMoneyExact(details.total)} estimate · ${details.lines.join(" and ")}. ` : "";
+    return {
+      text: `${summary}Choose the client to review the ${title}.`,
+      choices: ids.slice(0, 8).flatMap((id): AssistantChoice[] => {
+        const customer = customersById.get(id);
+        if (!customer) return [];
+        const detail = prepared.contact?.phone && normalize(customer.phone).replace(/ /g, "").slice(-10) !==
+          normalize(prepared.contact.phone).replace(/ /g, "").slice(-10)
+          ? "The phone number supplied differs from the client record." : undefined;
+        return [{ label: customerName(customer), detail, ...(details
+          ? { estimateDraft: { customerId: id, details } } : { href: routes.newDocument(documentKind, id) }) }];
+      }),
+      pendingDraft: prepared,
+    };
+  }
+
+  function draftHref(documentKind: AssistantDraftRequest["documentKind"], customerId: string, details?: EstimateDetails) {
+    const href = routes.newDocument(documentKind, customerId);
+    return details && author ? `${href}&assistantDraft=${stageAssistantEstimate(author.uid, customerId, details)}` : href;
+  }
+
+  function campaignHref(message: string) {
+    return author && isAdmin ? `${routes.campaigns}?assistantDraft=${stageAssistantCampaign(author.uid, message)}` : routes.campaigns;
+  }
+
+  function reviewReply(recipient: string): AssistantReply {
+    if (!orgId || customersLoading || jobsLoading || customersError || jobsError) {
+      return { text: customersError ?? jobsError ?? "Your clients and jobs are still loading." };
+    }
+    const name = normalize(recipient);
+    const { ids } = matchClientQuestion({ reference: name, text: name }, customers);
+    if (!ids.length) return { text: "I couldn’t find that client for a Google review request. Check the name or open Clients.", choices: [{ label: "Open Clients", href: routes.customers }] };
+    const choices: AssistantChoice[] = [];
+    const reasons: string[] = [];
+    for (const id of ids.slice(0, 8)) {
+      const customer = customersById.get(id);
+      if (!customer) continue;
+      const review = prepareAssistantReviewRequest(customer, visibleJobs);
+      if (review.ready) choices.push({ label: `Review text for ${customerName(customer)}`, overlay: { kind: "text", customerId: id, body: review.body, reviewJobId: review.reviewJobId } });
+      else reasons.push(review.reason);
+    }
+    if (!choices.length) return { text: ids.length === 1 ? reasons[0] ?? "I couldn’t prepare that review request." : "Choose the client record to check their completed jobs.",
+      choices: ids.map((id) => ({ label: customersById.get(id) ? customerName(customersById.get(id)!) : "Open client", href: routes.customer(id) })) };
+    return { text: "Choose the client and review the Google review text before sending.", choices };
+  }
+
   async function localReply(command: AssistantCommand): Promise<AssistantReply> {
     if (!orgId && command.kind !== "help" && command.kind !== "open") {
       return { text: teamError ?? "Your CRM access is still loading." };
@@ -291,6 +357,11 @@ export function useCrmAssistant(profile: AssistantProfile) {
     switch (command.kind) {
       case "open": return destinationReply(command.destination);
       case "search": return searchRecords(command.query);
+      case "calendar_range":
+        return jobsLoading || jobsError ? { text: jobsError ?? "Jobs are still loading. Try again in a moment." }
+          : calendarRangeReply(command, visibleJobs, customersById);
+      case "estimate":
+      case "invoice": return draftReply({ documentKind: command.kind, query: command.query });
       case "jobs": {
         if (jobsLoading || jobsError) return { text: jobsError ?? "Jobs are still loading. Try again in a moment." };
         const now = new Date();
@@ -473,7 +544,7 @@ export function useCrmAssistant(profile: AssistantProfile) {
     }
   }
 
-  async function reply(phrase: string, signal: AbortSignal, priorClientId?: string): Promise<AssistantReply> {
+  async function reply(phrase: string, signal: AbortSignal, prior?: AssistantReply): Promise<AssistantReply> {
     const normalized = normalizeShortcut(phrase);
     if (normalized === "what do you remember") {
       return { text: profile.memory || "There’s no saved memory yet. You can add it in Settings." };
@@ -481,11 +552,48 @@ export function useCrmAssistant(profile: AssistantProfile) {
     const shortcut = profile.shortcuts.find((entry) => entry.phrase === normalized);
     const target = shortcut ? findDestination(shortcut.destination) : undefined;
     if (target) return destinationReply(target);
+    const campaign = parseAssistantCampaign(phrase);
+    if (campaign) {
+      if (!isAdmin) return { text: "Text campaigns are available to the owner account." };
+      if (campaign.message.length > MAX_CAMPAIGN_MESSAGE) return { text: `Keep the campaign message under ${MAX_CAMPAIGN_MESSAGE} characters.` };
+      return { text: "Review the message and the clients who consented to texts before sending.",
+        choices: [{ label: "Review text campaign", campaignMessage: campaign.message }] };
+    }
+    const draft = parseDetailedEstimate(phrase) ?? (prior?.pendingDraft ? draftRecipientFollowUp(phrase, prior.pendingDraft) : null);
+    if (draft) return draftReply(draft);
+    const reviewRecipient = parseAssistantReviewRequest(phrase);
+    if (reviewRecipient) return reviewReply(reviewRecipient);
+    const business = parseAssistantBusinessRead(phrase);
+    if (business) {
+      if (!orgId) return { text: teamError ?? "Your records are still loading." };
+      if (business.kind === "incoming_texts") {
+        if (customersLoading || customersError) return { text: customersError ?? "Messages are still loading." };
+        const unmatched = await getUnmatchedMessages(orgId).catch(() => undefined);
+        return incomingTextsReply(business, customers, unmatched);
+      }
+      if (!author || !isAdmin) return { text: "Business tax records are available to the owner account." };
+      if (documentsLoading || documentsError) return { text: documentsError ?? "Invoices are still loading." };
+      const year = taxSnapshotYear(business);
+      const start = new Date(year, 0, 1);
+      const end = new Date(year + 1, 0, 1);
+      try {
+        const [paid, expenses] = year > new Date().getFullYear() ? [[], []] : await Promise.all([
+          fetchPaidJobsBetween(start, end, orgId),
+          getExpensesForPeriod({ uid: author.uid, isOwner: true, orgId }, dateKey(start), dateKey(end)),
+        ]);
+        return taxSnapshotReply(business, { jobs: paid, documents, expenses });
+      } catch {
+        return { text: "I couldn’t verify your recorded receipts and expenses. Open the Year-end packet to check them.", choices: [{ label: "Open Year-end packet", href: routes.yearEndPacket }] };
+      }
+    }
     const command = parseAssistantCommand(phrase);
     if (command && command.kind !== "search") return localReply(command);
-    const client = clientFactReply(phrase, priorClientId);
+    const client = clientFactReply(phrase, prior?.clientId);
     if (client) return client;
     if (command) return localReply(command);
+    const assets = parseAssistantAssetRead(phrase);
+    if (assets) return author && orgId ? answerAssistantAssetRead(assets, { uid: author.uid, orgId, isOwner: isAdmin })
+      : { text: "Your records are still loading." };
     const question = parseNaturalAssistantRead(phrase);
     if (question) return localReply(question);
     const local = searchRecords(naturalAssistantSearchQuery(phrase) ?? phrase);
@@ -532,5 +640,5 @@ export function useCrmAssistant(profile: AssistantProfile) {
     }
   }
 
-  return { reply, answerClientFacts, describeChange, applyDemoChange, isOwner: isAdmin, customersById, documentsById, jobsById };
+  return { reply, answerClientFacts, draftHref, campaignHref, describeChange, applyDemoChange, isOwner: isAdmin, customersById, documentsById, jobsById };
 }

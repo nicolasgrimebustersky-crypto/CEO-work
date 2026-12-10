@@ -276,7 +276,7 @@ export function CrmAssistant() {
           ? "I read some details from the receipt. Check them and choose a category before saving."
           : "The photo is ready to attach. Enter the expense details in the review form." };
       } else {
-        answer = await assistant.reply(request, controller.signal, history.at(-1)?.answer.clientId);
+        answer = await assistant.reply(request, controller.signal, history.at(-1)?.answer);
       }
       if (!controller.signal.aborted) {
         setHistory((previous) => [...previous.slice(-14), { request, answer }]);
@@ -307,6 +307,14 @@ export function CrmAssistant() {
 
   function takeChoice(choice: AssistantChoice) {
     if (choice.change) void prepare(choice.change);
+    else if (choice.estimateDraft) {
+      dialog.current?.close();
+      router.push(assistant.draftHref("estimate", choice.estimateDraft.customerId, choice.estimateDraft.details));
+    }
+    else if (choice.campaignMessage !== undefined) {
+      dialog.current?.close();
+      router.push(assistant.campaignHref(choice.campaignMessage));
+    }
     else if (choice.clientFacts) {
       const answer = assistant.answerClientFacts(choice.clientFacts);
       setHistory((previous) => [...previous.slice(-14), { request: "", answer }]);
@@ -544,11 +552,15 @@ export function CrmAssistant() {
         </form></>}
       </dialog>
 
-      {overlay?.kind === "new_client" && <NewCustomerSheet open onClose={dismissOverlay} />}
+      {overlay?.kind === "new_client" && <NewCustomerSheet open initialContact={overlay.contact} onClose={dismissOverlay}
+        onCreated={overlay.draft ? (id) => {
+          const draft = overlay.draft!;
+          router.push(assistant.draftHref(draft.documentKind, id, draft.details));
+        } : undefined} />}
       {overlay?.kind === "new_expense" && <ExpenseSheet open expense={null} initialReceipt={overlay.receipt} assets={EMPTY_ASSETS} onClose={dismissOverlay} />}
       {overlay?.kind === "job" && (!overlay.jobId || overlayJob) && <JobSheet open job={overlayJob ?? null} customerId={overlay.customerId} sendCustomerNoticeOnSave={false} onClose={dismissOverlay} />}
       {overlay?.kind === "payment" && overlayInvoice && <PaymentSheet open document={overlayInvoice} onClose={dismissOverlay} />}
-      {overlay?.kind === "text" && overlayCustomer && <SendTextSheet open customer={overlayCustomer} initialBody={overlay.body} onClose={dismissOverlay} />}
+      {overlay?.kind === "text" && overlayCustomer && <SendTextSheet open customer={overlayCustomer} initialBody={overlay.body} reviewJobId={overlay.reviewJobId} onClose={dismissOverlay} />}
       {overlay?.kind === "edit_client" && overlayCustomer && <EditCustomerSheet open customer={overlayCustomer} onClose={dismissOverlay} />}
       {overlay?.kind === "lead_stage" && overlayCustomer && <StageSheet customer={overlayCustomer} onClose={dismissOverlay} />}
     </>

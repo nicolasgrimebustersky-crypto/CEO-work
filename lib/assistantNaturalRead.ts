@@ -1,9 +1,10 @@
 import type { AssistantCommand } from "@/lib/crmAssistant";
+import type { CalendarRangeCommand } from "@/lib/assistantSchedule";
 import { normalize } from "@/lib/search";
 
 type NaturalRead = Extract<AssistantCommand, {
   kind: "balance" | "document_status" | "open_estimates" | "unpaid_invoices" | "jobs" | "followups" | "work_hours" | "expense_summary";
-}> | { kind: "needs_reply" };
+}> | { kind: "needs_reply" } | CalendarRangeCommand;
 
 // A phrase can describe a question, a subject, and a filter in any order.
 // Unknown words are retained: a name, date, or other unsupported qualifier
@@ -18,7 +19,7 @@ const QUESTION_WORDS = new Set(`
 
 const WRITE_OR_ACCESS = /\b(?:delete|erase|purge|destroy|remove|archive|cancel|void|change|alter|modify|update|edit|rename|disable|bypass|override|export|download|share|send|publish|charge|transfer|refund|withdraw|permission|password|credentials?|secret|tokens?)\b/i;
 const OUTGOING_PAYMENT = /\b(?:(?:i|we|business|company) (?:owe|owes|should pay|need to pay|have to pay)|(?:i|we) (?:already )?(?:paid|pay)|pay (?:our|the|those|these|my) bills)\b/;
-const AN_ACTION = /^(?:(?:hey|please) )*(?:(?:can|could|would|will) you )?(?:(?:make|mark|record|add|create|book|set|complete|finish|pay|reply|text|call|message|email|follow up|approve|accept|reopen)\b|schedule\b(?! (?:for )?(?:today|tomorrow)\b))/;
+const AN_ACTION = /^(?:(?:hey|please) )*(?:(?:can|could|would|will) you )?(?:(?:make|mark|record|add|create|book|set|complete|finish|pay|reply|text|call|message|email|follow up|approve|accept|reopen)\b|schedule\b(?! (?:for )?(?:today|tomorrow|(?:(?:the )?next|this|current|last|previous) (?:week|month))\b))/;
 const SPECIFIC_TIME = /\b(?:yesterday|last|next|sunday|monday|tuesday|wednesday|thursday|friday|saturday|january|february|march|april|may|june|july|august|september|october|november|december|weekends?|weeks?|months?|years?|morning|afternoon|evening|tonight|midnight|noon|after|before|between)\b|\d/;
 
 const ESTIMATE = /\b(?:estimates?|quotes?|proposals?)\b/;
@@ -57,6 +58,8 @@ const JOB_WORDS = `
   crew docket doing job jobs lined looking open scheduled schedule service services site slate stacked
   start starting stop stops tomorrow visit visits work working
 `;
+const CALENDAR_PERIOD = /\b(?:(the next month)|(this|current|next|last|previous) (week|month))\b/g;
+const CALENDAR_RANGE_WORDS = JOB_WORDS + " day days number over plan planned total";
 const HOURS_WORDS = `
   actual clock clocked crew far hour hours hrs last log logged pay period previous spent team
   time timesheet timesheets total track tracked week work worked working
@@ -152,6 +155,17 @@ export function parseNaturalAssistantRead(request: string): NaturalRead | null {
     }
     if (MONEY_OWED_TO_US.test(question)) {
       return /\bwho\b/.test(question) ? { kind: "unpaid_invoices", overdue: false } : { kind: "balance" };
+    }
+  }
+
+  const calendarPeriods = [...question.matchAll(CALENDAR_PERIOD)];
+  if (!today && !tomorrow && calendarPeriods.length === 1 && JOB.test(question)) {
+    const [[periodText, rollingMonth, relative, unit]] = calendarPeriods;
+    const surrounding = question.replace(periodText, " ").trim().replace(/\s+/g, " ");
+    if (!SPECIFIC_TIME.test(surrounding) && onlyKnownWords(surrounding, CALENDAR_RANGE_WORDS)) {
+      const offset = relative === "next" ? "next" : relative === "last" || relative === "previous" ? "last" : "this";
+      const period: CalendarRangeCommand["period"] = rollingMonth ? "rolling_month" : `${offset}_${unit === "week" ? "week" : "month"}`;
+      return { kind: "calendar_range", period, measure: /\bdays?\b/.test(surrounding) ? "busy_days" : "jobs" };
     }
   }
 

@@ -1,4 +1,5 @@
 import { routes } from "@/lib/routes";
+import type { CalendarRangeCommand } from "@/lib/assistantSchedule";
 
 export const FREE_GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-4-hydrogen"] as const;
 export const DEFAULT_GEMINI_MODEL = FREE_GEMINI_MODELS[0];
@@ -32,6 +33,7 @@ export const ASSISTANT_DESTINATIONS = [
 export type AssistantDestination = (typeof ASSISTANT_DESTINATIONS)[number];
 
 export type AssistantCommand =
+  | CalendarRangeCommand
   | { kind: "open"; destination: AssistantDestination }
   | { kind: "search"; query: string }
   | { kind: "jobs"; day: "today" | "tomorrow" }
@@ -141,14 +143,16 @@ export function parseAssistantCommand(request: string): AssistantCommand | null 
 
   const message = /^(?:draft (?:a )?|send (?:a )?)?(?:text|sms)(?: (?:for|to))?\s+(.+?)(?::|\s+saying\s+)\s*(.+)$/i.exec(input);
   if (message) return { kind: "text", query: message[1].trim(), body: message[2].trim() };
+  const textDraft = /^(?:(?:send|draft|write) (?:a )?)?(?:text message|text|sms)(?: to)?\s+(.+?)\s*[.?!]*$/i.exec(input);
+  if (textDraft) return { kind: "text", query: textDraft[1].trim(), body: "" };
 
   const clientActions = [
     { kind: "schedule", pattern: /^(?:schedule|book|add) (?:a )?(?:new )?job(?:\s+for\s+(.+))?[.!]?$/i },
     { kind: "edit_client", pattern: /^edit (?:client |customer )?(.+)$/i },
     { kind: "lead_stage", pattern: /^(?:move|update) lead\s+(.+)$/i },
     { kind: "email", pattern: /^(?:draft|write|new) (?:an? )?email(?:\s+(?:for|to)\s+(.+))?[.!]?$/i },
-    { kind: "estimate", pattern: /^(?:draft|create|new|write) (?:an? )?(?:estimate|quote)(?:\s+(?:for|to)\s+(.+))?[.!]?$/i },
-    { kind: "invoice", pattern: /^(?:draft|create|new|write) (?:an? )?invoice(?:\s+(?:for|to)\s+(.+))?[.!]?$/i },
+    { kind: "estimate", pattern: /^(?:draft|create|new|write|make|prepare) (?:an? )?(?:new )?(?:estimate|quote)(?:\s+(?:for|to)\s+(.+?))?[.!]?$/i },
+    { kind: "invoice", pattern: /^(?:draft|create|new|write|make|prepare) (?:an? )?(?:new )?invoice(?:\s+(?:for|to)\s+(.+?))?[.!]?$/i },
   ] as const;
   for (const { kind, pattern } of clientActions) {
     const match = pattern.exec(input);
