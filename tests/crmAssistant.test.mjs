@@ -4,6 +4,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { routes } from "../lib/routes.ts";
 import { documentStatusReply, payStatusReply } from "../lib/assistantRecords.ts";
+import { matchClientQuestion, parseClientQuestion } from "../lib/assistantClientQuestions.ts";
 import { parseReceiptText, receiptImageProblem } from "../lib/receiptScan.ts";
 import {
   ASSISTANT_DESTINATIONS,
@@ -50,6 +51,31 @@ test("a vague or destructive request never becomes a write command", () => {
   assert.equal(parseAssistantCommand("Delete all customers"), null);
   assert.equal(parseAssistantCommand("Send everyone a text"), null);
   assert.equal(parseAssistantCommand("Open expenses").destination.href, "/expenses");
+});
+
+test("client lookup understands dictated possessives and requests only the named fields", () => {
+  const people = [{ id: "one", firstName: "Casey", lastName: "Sample" }];
+  for (const prompt of ["What’s casey samples address", "Casey samples address", "Casey sample address", "Where does Casey Sample live?"]) {
+    const question = parseClientQuestion(prompt);
+    assert.deepEqual(question.facts, ["address"], prompt);
+    assert.deepEqual(matchClientQuestion(question, people), { ids: ["one"], needsSelection: false }, prompt);
+  }
+  assert.deepEqual(parseClientQuestion("What's Casey Sample's email address?").facts, ["email"]);
+  assert.deepEqual(parseClientQuestion("Best number to reach Casey Sample?").facts, ["phone"]);
+  assert.equal(parseClientQuestion("Update Casey Sample’s address"), null);
+  assert.equal(parseClientQuestion("Show everyone's phone numbers"), null);
+});
+
+test("partial and misspelled client names cannot silently choose another record", () => {
+  const people = [
+    { id: "one", firstName: "Casey", lastName: "Sample" },
+    { id: "two", firstName: "Casey", lastName: "Testerson" },
+  ];
+  assert.deepEqual(matchClientQuestion(parseClientQuestion("Casey’s address"), people), { ids: ["one", "two"], needsSelection: true });
+  assert.deepEqual(matchClientQuestion(parseClientQuestion("Casey Sampl’s address"), people), { ids: ["one"], needsSelection: true });
+  assert.deepEqual(matchClientQuestion(parseClientQuestion("Alicia Jones’s address"), people), { ids: [], needsSelection: false });
+  assert.equal(parseClientQuestion("And their phone number?").contextual, true);
+  assert.equal(parseClientQuestion("What's Will Best's address?").contextual, false);
 });
 
 test("an overdue balance excludes invoices due today, paid invoices, and drafts", () => {

@@ -54,7 +54,6 @@ type DictationWindow = Window & {
   webkitSpeechRecognition?: DictationConstructor;
 };
 
-const EXAMPLES = ["Show jobs today", "Open estimates", "Unpaid invoices", "Who needs a reply?"];
 const CHOICE = "flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm font-bold text-ink transition hover:border-accent/60 focus-visible:outline-2 focus-visible:outline-accent";
 const ICON_BUTTON = "flex size-11 shrink-0 items-center justify-center rounded-xl border border-line text-lg text-ink transition hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 const PANELS = ["Chat", "Settings", "History"] as const;
@@ -277,7 +276,7 @@ export function CrmAssistant() {
           ? "I read some details from the receipt. Check them and choose a category before saving."
           : "The photo is ready to attach. Enter the expense details in the review form." };
       } else {
-        answer = await assistant.reply(request, controller.signal);
+        answer = await assistant.reply(request, controller.signal, history.at(-1)?.answer.clientId);
       }
       if (!controller.signal.aborted) {
         setHistory((previous) => [...previous.slice(-14), { request, answer }]);
@@ -308,6 +307,11 @@ export function CrmAssistant() {
 
   function takeChoice(choice: AssistantChoice) {
     if (choice.change) void prepare(choice.change);
+    else if (choice.clientFacts) {
+      const answer = assistant.answerClientFacts(choice.clientFacts);
+      setHistory((previous) => [...previous.slice(-14), { request: "", answer }]);
+      if (voiceChat || personalization.profile.spokenReplies) speak(answer.text);
+    }
     else if (choice.attachReceipt) receiptInput.current?.click();
     else if (choice.overlay) openOverlay(choice.overlay);
     else if (choice.href) {
@@ -463,14 +467,7 @@ export function CrmAssistant() {
           {history.length === 0 ? (
             <div className="rounded-2xl border border-line bg-surface p-4">
               <p className="font-bold text-ink">What would you like to do?</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {EXAMPLES.map((example) => (
-                  <button key={example} type="button" disabled={busy || dictating} onClick={() => void ask(example)}
-                    className="min-h-10 rounded-full border border-line bg-surface-2 px-3 text-sm font-semibold text-ink hover:border-accent/60 focus-visible:outline-2 focus-visible:outline-accent">
-                    {example}
-                  </button>
-                ))}
-              </div>
+              <p className="mt-1 text-sm text-muted">Ask a question about your CRM in your own words.</p>
             </div>
           ) : null}
           {history.map((turn, index) => (
@@ -538,7 +535,7 @@ export function CrmAssistant() {
               rows={2}
               maxLength={1600}
               aria-label="Ask the CRM assistant"
-              placeholder={image ? "Scan receipt or ask a question…" : "Ask or dictate a command…"}
+              placeholder={image ? "Scan receipt or ask a question…" : "Ask or dictate a question…"}
               className="min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-line bg-surface-2 px-3 py-2 text-base text-ink placeholder:text-muted focus:border-accent focus:outline-none"
             />
             <button type="submit" disabled={busy || (!input.trim() && !image) || dictating} className="min-h-11 shrink-0 rounded-xl bg-cyan-300 px-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-200 disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">{image && !input.trim() ? "Scan" : "Send"}</button>

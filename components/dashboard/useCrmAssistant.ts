@@ -1,6 +1,6 @@
 "use client";
 
-import { addDays, format, isSameDay } from "date-fns";
+import { addDays, format, isSameDay, startOfDay } from "date-fns";
 import { useMemo } from "react";
 import { useCustomers } from "@/components/providers/CustomersProvider";
 import { useDocuments } from "@/components/providers/DocumentsProvider";
@@ -10,6 +10,8 @@ import { useServices } from "@/components/providers/ServicesProvider";
 import { useTasks } from "@/components/providers/TasksProvider";
 import { useTeam } from "@/components/providers/TeamProvider";
 import { apiUrl } from "@/lib/apiBase";
+import { matchClientQuestion, parseClientQuestion, type ClientFactSelection } from "@/lib/assistantClientQuestions";
+import { naturalAssistantSearchQuery, parseNaturalAssistantRead } from "@/lib/assistantNaturalRead";
 import { normalizeShortcut, type AssistantChange, type AssistantProfile } from "@/lib/assistantProfile";
 import { documentStatusReply, numberedDocumentReply, payStatusReply, replyQueue } from "@/lib/assistantRecords";
 import {
@@ -28,7 +30,9 @@ import { createTask, setTaskDone } from "@/lib/db/tasks";
 import { isDemoMode } from "@/lib/demo/enabled";
 import { isOutstanding } from "@/lib/documents";
 import { getFirebaseAuth } from "@/lib/firebase";
-import { customerName, formatMoneyExact } from "@/lib/format";
+import { customerName, formatMoneyExact, formatPhone } from "@/lib/format";
+import { asOrgId } from "@/lib/org";
+import { PIPELINE_LABEL } from "@/lib/pipeline";
 import { routes } from "@/lib/routes";
 import type { ReceiptDraft } from "@/lib/receiptScan";
 import { normalize, search } from "@/lib/search";
@@ -51,11 +55,13 @@ export interface AssistantChoice {
   overlay?: AssistantOverlay;
   change?: AssistantChange;
   attachReceipt?: true;
+  clientFacts?: ClientFactSelection;
 }
 
 export interface AssistantReply {
   text: string;
   choices?: AssistantChoice[];
+  clientId?: string;
 }
 
 async function routeWithGemini(phrase: string, signal: AbortSignal) {
@@ -78,17 +84,115 @@ async function routeWithGemini(phrase: string, signal: AbortSignal) {
 }
 
 export function useCrmAssistant(profile: AssistantProfile) {
-  const { customers, byId: customersById, loading: customersLoading, error: customersError } = useCustomers();
-  const { documents, byId: documentsById, outstanding, loading: documentsLoading, error: documentsError } = useDocuments();
-  const { jobs, byId: jobsById, loading: jobsLoading, error: jobsError } = useJobs();
+  const { customers: loadedCustomers, loading: customersLoading, error: customersError } = useCustomers();
+  const { documents: loadedDocuments, loading: documentsLoading, error: documentsError } = useDocuments();
+  const { jobs, loading: jobsLoading, error: jobsError } = useJobs();
   const { services } = useServices();
   const { routes: knockRoutes } = useKnockRoutes();
-  const { tasks, byId: tasksById, loading: tasksLoading, error: tasksError } = useTasks();
-  const { isAdmin, author, users, error: teamError } = useTeam();
+  const { tasks: loadedTasks, loading: tasksLoading, error: tasksError } = useTasks();
+  const { isAdmin, author, me, users, error: teamError } = useTeam();
   const paySchedule = usePaySchedule();
+  const orgId = author && me ? asOrgId(me.orgId) : null;
+  const customers = useMemo(() => loadedCustomers.filter((customer) => customer.orgId === orgId), [loadedCustomers, orgId]);
+  const customersById = useMemo(() => new Map(customers.map((customer) => [customer.id, customer])), [customers]);
+  const documents = useMemo(() => loadedDocuments.filter((doc) => doc.orgId === orgId), [loadedDocuments, orgId]);
+  const documentsById = useMemo(() => new Map(documents.map((doc) => [doc.id, doc])), [documents]);
+  const tasks = useMemo(() => loadedTasks.filter((task) => task.orgId === orgId), [loadedTasks, orgId]);
+  const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
 
   const clientIndex = useMemo(() => customers.map(customerRecord), [customers]);
-  const visibleJobs = useMemo(() => isAdmin ? jobs : jobs.filter((job) => job.assignedTo.includes(author?.uid ?? "")), [jobs, isAdmin, author?.uid]);
+  const visibleJobs = useMemo(() => jobs.filter((job) => job.orgId === orgId &&
+    (isAdmin || job.assignedTo.includes(author?.uid ?? ""))), [jobs, orgId, isAdmin, author?.uid]);
+  const jobsById = useMemo(() => new Map(visibleJobs.map((job) => [job.id, job])), [visibleJobs]);
+
+  function answerClientFacts({ customerId, facts, overdue }: ClientFactSelection): AssistantReply {
+    if (customersLoading || customersError || !orgId) return { text: customersError ?? "Your client records are still loading." };
+    const customer = customersById.get(customerId);
+    if (!customer) return { text: "That client record is unavailable." };
+
+    const choices: AssistantChoice[] = [{ label: "Open client", href: routes.customer(customer.id) }];
+    const lines = facts.map((fact) => {
+      switch (fact) {
+        case "address":
+          if (customer.address) choices.push({ label: "Open on map", href: routes.mapFocus(customer.id) });
+          return customer.address ? `Address on file — ${customer.address}` : "No address on file.";
+        case "sites": {
+          const sites = [...new Set([customer.address, ...customer.addresses.map(({ address }) => address)].filter(Boolean))];
+          if (!sites.length) return "No site addresses on file.";
+          return ["Addresses on file", ...sites.slice(0, 8), ...(sites.length > 8 ? ["Open the client for the full list."] : [])].join("\n");
+        }
+        case "phone": return customer.phone ? `Phone — ${formatPhone(customer.phone)}` : "No phone number on file.";
+        case "email": return customer.email ? `Email — ${customer.email}` : "No email address on file.";
+        case "stage": return `Pipeline — ${PIPELINE_LABEL[customer.pipelineStage]}`;
+        case "last_contact": return customer.lastContactedAt
+          ? `Last contact — ${format(customer.lastContactedAt.toDate(), "MMM d, yyyy")}` : "No contact date recorded.";
+        case "balance": {
+          if (!isAdmin) return "Client balances are available to the owner account.";
+          if (documentsLoading || documentsError) return "The invoice balance is unavailable right now.";
+          const cutoff = startOfDay(new Date()).getTime();
+          const invoices = documents.filter((doc) => doc.customerId === customerId && isOutstanding(doc) &&
+            (!overdue || (doc.dueAt && doc.dueAt.toMillis() < cutoff)));
+          const balance = invoices.reduce((sum, doc) => sum + Math.round(doc.balanceDue * 100), 0) / 100;
+          const label = overdue ? "overdue invoice" : "invoice";
+          return balance ? `${formatMoneyExact(balance)} outstanding across ${invoices.length} ${label}${invoices.length === 1 ? "" : "s"}.`
+            : `No ${overdue ? "overdue" : "unpaid"} invoices on file.`;
+        }
+        case "next_job": {
+          if (jobsLoading || jobsError) return "The schedule is unavailable right now.";
+          const now = Date.now();
+          const next = visibleJobs.filter((job) => job.customerId === customerId && job.status !== "cancelled" &&
+            job.status !== "complete" && job.scheduledStart.toMillis() >= now)
+            .sort((a, b) => a.scheduledStart.toMillis() - b.scheduledStart.toMillis())[0];
+          if (!next) return "No upcoming job appears on your schedule for this client.";
+          choices.push({ label: "Open job", overlay: { kind: "job", jobId: next.id } });
+          return `Next job — ${format(next.scheduledStart.toDate(), "EEE, MMM d, h:mm a")} · ${servicesLabel(next)}`;
+        }
+      }
+    });
+    return { text: [customerName(customer), ...lines].join("\n"), choices, clientId: customer.id };
+  }
+
+  function clientFactReply(phrase: string, priorClientId?: string): AssistantReply | null {
+    const question = parseClientQuestion(phrase);
+    if (!question) return null;
+    if (customersLoading || customersError || !orgId) return { text: customersError ?? teamError ?? "Your client records are still loading." };
+    if (/\b(?:compare|versus|vs|between)\b/.test(question.text)) return { text: "Which client should I look up first?" };
+    if (question.facts.includes("balance") && /\b(?:we|i|our company) (?:(?:already|ever|just|still|even) )*(?:paid|pay|owe)\b/.test(question.text)) {
+      return { text: "Do you mean an invoice the client owes us, or a payment we made?" };
+    }
+    const { ids, needsSelection, multipleSubjects } = matchClientQuestion(question, customers);
+    if (multipleSubjects) return { text: "Which client should I look up first?" };
+    const hasSubject = ids.length > 0 || (!question.reference && question.contextual && Boolean(priorClientId));
+    if (hasSubject && question.facts.some((fact) => fact === "balance" || fact === "next_job") &&
+        /\b(?:today|tomorrow|yesterday|tonight|(?:this|last|next) (?:week|month|year|day)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|(?:in|for|from|by) (?:january|february|march|april|may|june|july|august|september|october|november|december|20\d{2}))\b/.test(question.text)) {
+      return { text: "Use Money or the calendar to check that date range.", choices: [{ label: "Open Money", href: routes.invoices }, { label: "Open calendar", href: routes.schedule }] };
+    }
+    const overdue = /\b(?:overdue|past due|late)\b/.test(question.text);
+    if (overdue && question.facts.includes("balance") && /\b(?:not|never)\b/.test(question.text)) {
+      return { text: "Do you want all outstanding invoices or just overdue invoices?" };
+    }
+    const facts = { facts: question.facts, overdue };
+    if (ids.length === 1 && !needsSelection) return answerClientFacts({ customerId: ids[0], ...facts });
+    if (needsSelection) {
+      return {
+        text: "Which client did you mean?",
+        choices: ids.slice(0, 8).map((id) => {
+          const client = customersById.get(id)!;
+          const label = customerName(client);
+          const matches = ids.filter((other) => normalize(customerName(customersById.get(other)!)) === normalize(label));
+          return { label, detail: matches.length > 1 ? "Open profile to verify the match" : undefined,
+            ...(matches.length > 1 ? { href: routes.customer(id) } : { clientFacts: { customerId: id, ...facts } }) };
+        }),
+      };
+    }
+    if (!question.reference) {
+      if (priorClientId && question.contextual) return answerClientFacts({ customerId: priorClientId, ...facts });
+      if (question.facts.some((fact) => ["address", "sites", "phone", "email"].includes(fact))) return { text: "Which client should I look up?" };
+      return null;
+    }
+    if (question.facts.every((fact) => ["balance", "next_job", "stage", "last_contact"].includes(fact))) return null;
+    return { text: "I couldn’t find a client with that name. Check the spelling or enter their full name." };
+  }
 
   function destinationReply(destination: AssistantDestination): AssistantReply {
     if (!canOpenDestination(destination, isAdmin)) return { text: `${destination.label} is available to the owner account.` };
@@ -100,7 +204,9 @@ export function useCrmAssistant(profile: AssistantProfile) {
     if (customersLoading || jobsLoading || (isAdmin && documentsLoading)) return { text: "CRM records are still loading. Try again in a moment." };
     // Use the same search scorer as global Search. Apply the dashboard's
     // money and job visibility before building the assistant's result set.
-    const index = buildSearchIndex({ customers, documents: isAdmin ? documents : [], jobs: visibleJobs, services, knockRoutes });
+    if (!orgId) return { text: teamError ?? "Your CRM access is still loading." };
+    const index = buildSearchIndex({ customers, documents: isAdmin ? documents : [], jobs: visibleJobs,
+      services: services.filter((service) => service.orgId === orgId), knockRoutes: knockRoutes.filter((route) => route.orgId === orgId) });
     const choices = search(index, query, 8).map(({ record }): AssistantChoice => ({
       label: record.title,
       detail: record.subtitle,
@@ -164,6 +270,9 @@ export function useCrmAssistant(profile: AssistantProfile) {
   }
 
   async function localReply(command: AssistantCommand): Promise<AssistantReply> {
+    if (!orgId && command.kind !== "help" && command.kind !== "open") {
+      return { text: teamError ?? "Your CRM access is still loading." };
+    }
     switch (command.kind) {
       case "open": return destinationReply(command.destination);
       case "search": return searchRecords(command.query);
@@ -211,10 +320,12 @@ export function useCrmAssistant(profile: AssistantProfile) {
           ],
         };
       }
-      case "balance":
+      case "balance": {
         if (!isAdmin) return { text: "The business balance is available to the owner account." };
         if (documentsLoading || documentsError) return { text: documentsError ?? "Invoices are still loading." };
+        const outstanding = documents.filter(isOutstanding).reduce((sum, doc) => sum + Math.round(doc.balanceDue * 100), 0) / 100;
         return { text: `${formatMoneyExact(outstanding)} is outstanding across open invoices.`, choices: [{ label: "Open invoices", href: routes.invoices }] };
+      }
       case "open_estimates":
       case "unpaid_invoices":
       case "document_status":
@@ -297,7 +408,7 @@ export function useCrmAssistant(profile: AssistantProfile) {
     }
   }
 
-  async function reply(phrase: string, signal: AbortSignal): Promise<AssistantReply> {
+  async function reply(phrase: string, signal: AbortSignal, priorClientId?: string): Promise<AssistantReply> {
     const normalized = normalizeShortcut(phrase);
     if (normalized === "what do you remember") {
       return { text: profile.memory || "There’s no saved memory yet. You can add it in Settings." };
@@ -306,16 +417,21 @@ export function useCrmAssistant(profile: AssistantProfile) {
     const target = shortcut ? findDestination(shortcut.destination) : undefined;
     if (target) return destinationReply(target);
     const command = parseAssistantCommand(phrase);
+    if (command && command.kind !== "search") return localReply(command);
+    const client = clientFactReply(phrase, priorClientId);
+    if (client) return client;
     if (command) return localReply(command);
+    const question = parseNaturalAssistantRead(phrase);
+    if (question) return localReply(question);
+    const local = searchRecords(naturalAssistantSearchQuery(phrase) ?? phrase);
+    if (local.choices?.length) return local;
 
     const result = await routeWithGemini(phrase, signal).catch(() => ({ destination: null, available: false }));
     const destination = result.destination ? findDestination(result.destination) : undefined;
     if (destination) return destinationReply(destination);
-    const local = searchRecords(phrase);
-    if (local.choices?.length) return local;
     return { text: result.available
-      ? "I couldn’t match that request. Try “Find [client]”, “Schedule a job”, or “Open expenses”."
-      : "Gemini navigation is temporarily unavailable. You can still run commands like “Show jobs today”, “Find [client]”, or “Open expenses”." };
+      ? "I couldn’t match that request to a CRM record or task. What would you like to look up or do?"
+      : "I couldn’t match that request to a CRM record or task. Try naming the client, record, or task you mean." };
   }
 
   function describeChange(change: AssistantChange): AssistantReply {
@@ -351,5 +467,5 @@ export function useCrmAssistant(profile: AssistantProfile) {
     }
   }
 
-  return { reply, describeChange, applyDemoChange, isOwner: isAdmin, customersById, documentsById, jobsById };
+  return { reply, answerClientFacts, describeChange, applyDemoChange, isOwner: isAdmin, customersById, documentsById, jobsById };
 }
