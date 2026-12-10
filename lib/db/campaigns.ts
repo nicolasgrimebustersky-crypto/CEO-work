@@ -79,6 +79,6 @@ export async function recordCampaign(
   if (isDemoMode) { records.forEach((record) => demo.add(COLLECTION, record)); return; }
   const db = getDb();
   const batch = writeBatch(db);
-  for (const record of records) batch.set(doc(collection(db, COLLECTION)), record);
+  for (const record of records) batch.set(doc(collection(db, COLLECTION)), { ...record, orgId: DEFAULT_ORG_ID });
   await batch.commit();
 }
