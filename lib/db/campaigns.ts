@@ -1,6 +1,6 @@
 "use client";
 
-import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, Timestamp, type DocumentData } from "firebase/firestore";
+import { collection, doc, onSnapshot, query, serverTimestamp, Timestamp, writeBatch, type DocumentData } from "firebase/firestore";
 
 import { isDemoMode } from "@/lib/demo/enabled";
 import * as demo from "@/lib/demo/store";
@@ -66,16 +66,19 @@ export async function recordCampaign(
     name: c.name.slice(0, 80),
     service: c.service,
     message: c.message.slice(0, 1600),
-    recipients: c.recipients.slice(0, 200),
-    excluded: c.excluded,
     sentAt: isDemoMode ? Timestamp.now() : serverTimestamp(),
     createdAt: serverTimestamp(),
     createdBy: author.uid,
     createdByName: author.displayName,
   };
-  if (isDemoMode) {
-    demo.add(COLLECTION, payload);
-    return;
-  }
-  await setDoc(doc(collection(getDb(), COLLECTION)), payload);
+  const records = Array.from({ length: Math.max(1, Math.ceil(c.recipients.length / 200)) }, (_, index) => ({
+    ...payload,
+    recipients: c.recipients.slice(index * 200, (index + 1) * 200),
+    excluded: index === 0 ? c.excluded : 0,
+  }));
+  if (isDemoMode) { records.forEach((record) => demo.add(COLLECTION, record)); return; }
+  const db = getDb();
+  const batch = writeBatch(db);
+  for (const record of records) batch.set(doc(collection(db, COLLECTION)), { ...record, orgId: DEFAULT_ORG_ID });
+  await batch.commit();
 }

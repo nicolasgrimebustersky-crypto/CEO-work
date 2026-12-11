@@ -13,7 +13,8 @@ concurrency:
 jobs:
   check:
     name: Typecheck, lint, build
-    runs-on: ubuntu-latest
+    # Playwright's font install failed on an ubuntu-latest 26.04 runner.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,7 +24,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
-      # Pure unit tests — no emulator, no network.
+      # Runs unit tests, then the Playwright suite against the demo build.
       - run: npm run test:meta
       # Builds with blank Firebase keys on purpose: the app has to compile and
       # render its setup screen without credentials, which is the state of a

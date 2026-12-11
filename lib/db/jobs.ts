@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   orderBy,
   query,
@@ -178,6 +179,34 @@ export async function fetchJobsBetween(from: Date, to: Date): Promise<Job[]> {
   );
   const snap = await getDocs(q);
   return snap.docs.map(toJob);
+}
+
+/** Payroll attributes a job to its completion date, even if it was booked much earlier. */
+export async function fetchCompletedJobsBetween(from: Date, to: Date, orgId: string, fresh = true): Promise<Job[]> {
+  if (isDemoMode) {
+    return demo.rows<Job>(COLLECTIONS.jobs).filter((job) => {
+      const at = job.completedAt?.toMillis();
+      return job.orgId === orgId && at != null && at >= from.getTime() && at < to.getTime();
+    });
+  }
+  const completed = query(
+    collection(getDb(), COLLECTIONS.jobs),
+    where("completedAt", ">=", Timestamp.fromDate(from)),
+    where("completedAt", "<", Timestamp.fromDate(to)),
+  );
+  const snapshot = await (fresh ? getDocsFromServer(completed) : getDocs(completed));
+  return snapshot.docs.map(toJob).filter((job) => job.orgId === orgId);
+}
+
+/** Receipts belong to the day payment landed, even for a job booked the prior year. */
+export async function fetchPaidJobsBetween(from: Date, to: Date, orgId: string): Promise<Job[]> {
+  if (isDemoMode) return demo.rows<Job>(COLLECTIONS.jobs).filter((job) => {
+    const at = job.paidAt?.toMillis();
+    return job.orgId === orgId && at != null && at >= from.getTime() && at < to.getTime();
+  });
+  const snapshot = await getDocsFromServer(query(collection(getDb(), COLLECTIONS.jobs),
+    where("paidAt", ">=", Timestamp.fromDate(from)), where("paidAt", "<", Timestamp.fromDate(to))));
+  return snapshot.docs.map(toJob).filter((job) => job.orgId === orgId);
 }
 
 /** Revenue actually earned from a customer: completed jobs only. */

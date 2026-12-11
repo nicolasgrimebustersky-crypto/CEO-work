@@ -45,7 +45,7 @@ export function DashboardScreen() {
   const { jobs, loading: jobsLoading } = useJobs();
   const { customers } = useCustomers();
   const { documents, outstanding, loading: documentsLoading } = useDocuments();
-  const { users, author, colorFor, nameFor, isAdmin } = useTeam();
+  const { users, author, me, colorFor, nameFor, isAdmin } = useTeam();
   const openMenu = useOpenMenu();
   const [quotes, setQuotes] = useState<Quote[]>([]);
 
@@ -178,7 +178,7 @@ export function DashboardScreen() {
             grid — the month and the crew side by side, the four figures in a
             row, then the day and its follow-ups. */}
         <div className="mx-auto flex max-w-3xl flex-col gap-4 pt-2 pb-8 desktop-wide:grid desktop-wide:max-w-7xl desktop-wide:grid-cols-3 desktop-wide:gap-5">
-          <CrmAssistant />
+          <CrmAssistant key={`${author?.uid ?? ""}:${me?.orgId ?? ""}`} />
           {loading ? (
             <div className="flex justify-center py-10 desktop-wide:col-span-3">
               <Spinner label="Loading…" />

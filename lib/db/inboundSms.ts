@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDocsFromServer,
   onSnapshot,
   query,
   serverTimestamp,
@@ -90,6 +91,13 @@ export function subscribeUnmatched(
     (snap) => onChange(snap.docs.map(toUnmatched)),
     (error) => onError?.(error),
   );
+}
+
+export async function getUnmatchedMessages(orgId: string): Promise<StoredUnmatched[]> {
+  if (isDemoMode) return [];
+  const snapshot = await getDocsFromServer(query(collection(getDb(), COLLECTION),
+    where("orgId", "==", orgId), where("handled", "==", false)));
+  return snapshot.docs.map(toUnmatched);
 }
 
 /**

@@ -3,7 +3,10 @@ import test from "node:test";
 
 import { readFileSync } from "node:fs";
 import { routes } from "../lib/routes.ts";
-import { documentStatusReply, payStatusReply } from "../lib/assistantRecords.ts";
+import { documentStatusReply, payStatusReply, workHoursPeriod, workHoursReply } from "../lib/assistantRecords.ts";
+import { matchClientQuestion, parseClientQuestion, streetSearchText } from "../lib/assistantClientQuestions.ts";
+import { parseNaturalAssistantRead } from "../lib/assistantNaturalRead.ts";
+import { parseDetailedEstimate } from "../lib/assistantEstimate.ts";
 import { parseReceiptText, receiptImageProblem } from "../lib/receiptScan.ts";
 import {
   ASSISTANT_DESTINATIONS,
@@ -50,6 +53,63 @@ test("a vague or destructive request never becomes a write command", () => {
   assert.equal(parseAssistantCommand("Delete all customers"), null);
   assert.equal(parseAssistantCommand("Send everyone a text"), null);
   assert.equal(parseAssistantCommand("Open expenses").destination.href, "/expenses");
+});
+
+test("client lookup understands dictated possessives and requests only the named fields", () => {
+  const people = [{ id: "one", firstName: "Casey", lastName: "Sample" }];
+  for (const prompt of ["What’s casey samples address", "Casey samples address", "Casey sample address", "Where does Casey Sample live?"]) {
+    const question = parseClientQuestion(prompt);
+    assert.deepEqual(question.facts, ["address"], prompt);
+    assert.deepEqual(matchClientQuestion(question, people), { ids: ["one"], needsSelection: false }, prompt);
+  }
+  assert.deepEqual(parseClientQuestion("What's Casey Sample's email address?").facts, ["email"]);
+  assert.deepEqual(parseClientQuestion("Best number to reach Casey Sample?").facts, ["phone"]);
+  assert.equal(parseClientQuestion("Update Casey Sample’s address"), null);
+  assert.equal(parseClientQuestion("Show everyone's phone numbers"), null);
+});
+
+test("partial and misspelled client names cannot silently choose another record", () => {
+  const people = [
+    { id: "one", firstName: "Casey", lastName: "Sample" },
+    { id: "two", firstName: "Casey", lastName: "Testerson" },
+  ];
+  assert.deepEqual(matchClientQuestion(parseClientQuestion("Casey’s address"), people), { ids: ["one", "two"], needsSelection: true });
+  assert.deepEqual(matchClientQuestion(parseClientQuestion("Casey Sampl’s address"), people), { ids: ["one"], needsSelection: true });
+  assert.deepEqual(matchClientQuestion(parseClientQuestion("Alicia Jones’s address"), people), { ids: [], needsSelection: false });
+  assert.equal(parseClientQuestion("And their phone number?").contextual, true);
+  assert.equal(parseClientQuestion("What's Will Best's address?").contextual, false);
+});
+
+test("street search treats common abbreviation and spoken suffix spellings alike", () => {
+  assert.equal(streetSearchText("8213 Sample Court"), streetSearchText("8213 sample ct."));
+  assert.equal(streetSearchText("42 Example Avenue"), streetSearchText("42 example ave"));
+});
+
+test("natural estimate requests can put the client or the price first", () => {
+  const priced = parseDetailedEstimate("create a 450 pressure washing estimate for side walks and driveway split it down the middle its for Casey Example");
+  assert.deepEqual(priced?.details, { total: 450, service: "pressure_washing", lines: ["sidewalks", "driveway"] });
+  const clientFirst = parseDetailedEstimate("create an estiamte for Casey Example its pressure washing for 345 driveway and sidewalk split price down the middle for line item price");
+  assert.equal(clientFirst?.query, "Casey Example");
+  assert.deepEqual(clientFirst?.details, { total: 345, service: "pressure_washing", lines: ["driveway", "sidewalk"] });
+});
+
+test("crew hours count finished jobs and approved corrections in the requested week", () => {
+  const stamp = (day, hour) => ({ toMillis: () => new Date(2026, 11, day, hour).getTime() });
+  const complete = { status: "complete", price: 100, completedAt: stamp(8, 10), startedAt: stamp(8, 8), finishedAt: stamp(8, 10), scheduledStart: stamp(1, 8), scheduledEnd: stamp(1, 12), assignedTo: ["one", "two", "owner"] };
+  const jobs = [complete, { ...complete, status: "scheduled" }, { ...complete, completedAt: stamp(6, 12) }];
+  const edits = [
+    { uid: "one", date: "2026-12-08", minutes: 30, approved: true },
+    { uid: "one", date: "2026-12-08", minutes: 540, approved: false },
+    { uid: "one", date: "2026-12-14", minutes: 540, approved: true },
+    { uid: "two", date: "2026-12-08", minutes: -180, approved: true },
+  ];
+  const command = parseNaturalAssistantRead("What is the total hours for the team this week?");
+  assert.equal(command.scope, "team");
+  const period = workHoursPeriod(command, { frequency: "biweekly", startsOn: 1 }, new Date(2026, 11, 10));
+  assert.match(workHoursReply("the crew", ["one", "two"], jobs, edits, period).text, /^2\.5 hours logged for the crew, Dec 7–Dec 13/);
+  assert.deepEqual(parseNaturalAssistantRead("How many hours did Dana work?"), { kind: "work_hours", scope: "person", person: "dana", period: "week", previous: false });
+  assert.deepEqual(parseNaturalAssistantRead("Check my expenses"), { kind: "expense_summary", own: true, period: "month", previous: false });
+  assert.equal(parseNaturalAssistantRead("Check my expenses this week and last month"), null);
 });
 
 test("an overdue balance excludes invoices due today, paid invoices, and drafts", () => {

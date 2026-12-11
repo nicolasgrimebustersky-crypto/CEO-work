@@ -2,6 +2,7 @@
 
 import { format } from "date-fns";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { useCustomers } from "@/components/providers/CustomersProvider";
@@ -11,6 +12,7 @@ import { ScreenHeader } from "@/components/shell/ScreenHeader";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chips";
 import { TextAreaField } from "@/components/ui/Field";
+import { ASSISTANT_CAMPAIGN_ID, readAssistantCampaign } from "@/lib/assistantCampaign";
 import {
   CAMPAIGN_TEMPLATES,
   campaignAudience,
@@ -32,6 +34,7 @@ import { customerName } from "@/lib/format";
 import { automationSmsText } from "@/lib/messages";
 import { isQuietHour, quietHoursLabel } from "@/lib/notifications/quietHours";
 import { routes } from "@/lib/routes";
+import { asOrgId } from "@/lib/org";
 import { canSendTo } from "@/lib/smsConsent";
 import { sendCampaign } from "@/lib/smsClient";
 import { SERVICE_LABEL } from "@/lib/status";
@@ -64,8 +67,13 @@ const WHY_LABEL = {
  * recipient to quote or book them.
  */
 export function CampaignsScreen() {
-  const { author, isAdmin } = useTeam();
-  const { customers } = useCustomers();
+  const { author, isAdmin, me } = useTeam();
+  const params = useSearchParams();
+  const draftId = params.get("assistantDraft") ?? "";
+  const uid = author?.uid;
+  const orgId = me ? asOrgId(me.orgId) : null;
+  const { customers: allCustomers, loading: customersLoading, error: customersError } = useCustomers();
+  const customers = useMemo(() => allCustomers.filter((customer) => customer.orgId === orgId), [allCustomers, orgId]);
   const { documents } = useDocuments();
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [sent, setSent] = useState<SentCampaign[]>([]);
@@ -83,6 +91,11 @@ export function CampaignsScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => subscribeCampaigns(setSent, () => setSent([])), []);
+  useEffect(() => {
+    if (!draftId || !uid || !isAdmin) return;
+    const draft = readAssistantCampaign(draftId, uid);
+    if (draft) setOpen({ id: ASSISTANT_CAMPAIGN_ID, name: "Custom text campaign", months: [], service: "", from: [], message: draft.message });
+  }, [draftId, uid, isAdmin]);
 
   const campaignJobs: CampaignJob[] = useMemo(
     () =>
@@ -119,12 +132,13 @@ export function CampaignsScreen() {
 
         {open ? (
           <CampaignComposer
+            key={open.id}
             template={open}
             customers={customers}
             jobs={campaignJobs}
             documents={campaignDocs}
-            loading={jobs === null}
-            canSend={isAdmin}
+            loading={customersLoading || !orgId || (open.id !== ASSISTANT_CAMPAIGN_ID && jobs === null)}
+            canSend={isAdmin && !customersError}
             now={now}
             onCancel={() => setOpen(null)}
             onSent={async (recipients, excluded, message) => {
@@ -270,7 +284,8 @@ function CampaignComposer({
   const [scope, setScope] = useState<AudienceScope>("all_clients");
   // Every client who hasn't said STOP, by default — the owner's decision.
   // The two stricter settings are a tap away.
-  const [mode, setMode] = useState<ConsentMode>("everyone");
+  const assistantDraft = template.id === ASSISTANT_CAMPAIGN_ID;
+  const [mode, setMode] = useState<ConsentMode>(assistantDraft ? "recorded" : "everyone");
   const quiet = isQuietHour(new Date());
 
   const audience = useMemo(
@@ -340,15 +355,15 @@ function CampaignComposer({
         <p className="text-sm font-semibold text-muted">Working out who it goes to…</p>
       ) : (
         <div className="text-sm">
-          <div className="mb-2 flex flex-wrap gap-2">
+          {!assistantDraft && <div className="mb-2 flex flex-wrap gap-2">
             <Chip active={scope === "all_clients"} onClick={() => setScope("all_clients")}>
               All clients
             </Chip>
             <Chip active={scope === "past_service"} onClick={() => setScope("past_service")}>
               Past {fromLabel} clients
             </Chip>
-          </div>
-          <div className="mb-2 flex flex-wrap gap-2">
+          </div>}
+          {assistantDraft ? <p className="mb-2 text-muted">Audience · All clients with recorded consent and a reachable number.</p> : <div className="mb-2 flex flex-wrap gap-2">
             <Chip active={mode === "everyone"} onClick={() => setMode("everyone")}>
               Everyone who hasn&apos;t said STOP
             </Chip>
@@ -358,7 +373,7 @@ function CampaignComposer({
             <Chip active={mode === "recorded"} onClick={() => setMode("recorded")}>
               Only clients who said yes
             </Chip>
-          </div>
+          </div>}
           <p className="font-bold text-ink">
             Goes to {audience.eligible.length} customer{audience.eligible.length === 1 ? "" : "s"}
           </p>
