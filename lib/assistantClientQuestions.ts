@@ -1,7 +1,7 @@
 import { editDistance, normalize } from "@/lib/search";
 import type { Customer } from "@/lib/types";
 
-export type ClientFact = "address" | "sites" | "phone" | "email" | "next_job" | "balance" | "stage" | "last_contact";
+export type ClientFact = "address" | "sites" | "phone" | "email" | "job_history" | "next_job" | "balance" | "stage" | "last_contact";
 export type ClientFactSelection = { customerId: string; facts: ClientFact[]; overdue?: boolean };
 
 const fields: { facts: ClientFact[]; pattern: RegExp }[] = [
@@ -10,6 +10,7 @@ const fields: { facts: ClientFact[]; pattern: RegExp }[] = [
   { facts: ["sites"], pattern: /\b(?:job sites?|service (?:sites?|locations?)|site addresses|other (?:sites?|addresses|locations)|addresses|properties)\b/g },
   { facts: ["address"], pattern: /\b(?:(?:street|home|primary|mailing|physical|service|billing|job site) )?address\b|\b(?:live|lives|located|location)\b/g },
   { facts: ["phone"], pattern: /\b(?:phone|telephone|mobile|cell)(?: number)?\b|\b(?:(?:best|contact|callback) number(?: to (?:reach|call))?|number to (?:reach|call))\b/g },
+  { facts: ["job_history"], pattern: /\b(?:(?:last|previous|most recent)(?: completed)?|completed|past) (?:jobs?|visits?|appointments?)\b/g },
   { facts: ["next_job"], pattern: /\b(?:(?:the )?(?:next|upcoming) (?:job|visit|appointment)|(?:job|visit|appointment) (?:is )?(?:scheduled|booked)|scheduled (?:job|visit|appointment))\b/g },
   { facts: ["balance"], pattern: /\b(?:balance(?: due)?|outstanding(?: balance| invoices?)?|unpaid(?: invoices?)?|owes?|owing)\b/g },
   { facts: ["stage"], pattern: /\b(?:lead status|lead stage|pipeline stage|pipeline status|stage|status in the pipeline)\b/g },
@@ -51,7 +52,7 @@ export function parseClientQuestion(request: string): { facts: ClientFact[]; ref
     subject = subject.replace(/\b(?:and|or) (?:their |his |her )?number\b/g, " ");
   }
   if (!hits.size && /^when\b/.test(text) && /\b(?:job|visit|appointment|scheduled|booked)\b/.test(text)) {
-    hits.add("next_job");
+    hits.add(/^when (?:was|were|did)\b/.test(text) ? "job_history" : "next_job");
     subject = subject.replace(/\b(?:job|visit|appointment|scheduled|booked|book)\b/g, " ");
   }
   if (!hits.size && /\b(?:how (?:can|do) (?:i|we) )?(?:get in touch with|reach)\b/.test(text)) {
@@ -87,8 +88,15 @@ export function matchClientQuestion(
   const exact = names.filter(({ full }) => full === query || full + "s" === query);
   const mentioned = names.filter(({ full }) => full.includes(" ") &&
     (sentence.includes(" " + full + " ") || sentence.includes(" " + full + "s ")));
-  if (!exact.length && new Set(mentioned.map(({ full }) => full)).size > 1) {
-    return { ids: [], needsSelection: false, multipleSubjects: true };
+  if (!exact.length && mentioned.length) {
+    const fullNames = new Set(mentioned.map(({ full }) => full));
+    let remaining = ` ${query} `;
+    for (const full of fullNames) {
+      remaining = remaining.replaceAll(` ${full}s `, " ").replaceAll(` ${full} `, " ");
+    }
+    const hasPartialSubject = names.some(({ full, first, last }) => !fullNames.has(full) &&
+      [first, last].some((part) => part && (remaining.includes(` ${part} `) || remaining.includes(` ${part}s `))));
+    if (fullNames.size > 1 || hasPartialSubject) return { ids: [], needsSelection: false, multipleSubjects: true };
   }
   const partial = names.filter(({ first, last }) => query && [first, last, first + "s", last + "s"].includes(query));
   const matches = exact.length ? exact : mentioned.length ? mentioned : partial;

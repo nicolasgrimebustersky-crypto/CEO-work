@@ -140,6 +140,7 @@ export function useCrmAssistant(profile: AssistantProfile) {
         case "stage": return `Pipeline — ${PIPELINE_LABEL[customer.pipelineStage]}`;
         case "last_contact": return customer.lastContactedAt
           ? `Last contact — ${format(customer.lastContactedAt.toDate(), "MMM d, yyyy")}` : "No contact date recorded.";
+        case "job_history": return "Open this client’s job history to see completed visits.";
         case "balance": {
           if (!isAdmin) return "Client balances are available to the owner account.";
           if (documentsLoading || documentsError) return "The invoice balance is unavailable right now.";
@@ -204,7 +205,7 @@ export function useCrmAssistant(profile: AssistantProfile) {
       if (question.facts.some((fact) => ["address", "sites", "phone", "email"].includes(fact))) return { text: "Which client should I look up?" };
       return null;
     }
-    if (question.facts.every((fact) => ["balance", "next_job", "stage", "last_contact"].includes(fact))) return null;
+    if (question.facts.every((fact) => ["balance", "job_history", "next_job", "stage", "last_contact"].includes(fact))) return null;
     return { text: "I couldn’t find a client with that name. Check the spelling or enter their full name." };
   }
 

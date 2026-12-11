@@ -84,6 +84,20 @@ test("answers two requested contact fields in one turn", async ({ page }) => {
   await expect(answer).toContainText(demoPhone);
 });
 
+test("a second client named by first name makes a combined contact question ambiguous", async ({ page }) => {
+  const { reply, answer } = await ask(page, "What is Marta Oakley’s address and Alice’s phone number?");
+  await expect(answer).toContainText("Which client should I look up first?");
+  await expect(reply).not.toContainText(martaAddress);
+  await expect(reply).not.toContainText(demoPhone);
+});
+
+test("a question about a past job opens the client history instead of the future schedule", async ({ page }) => {
+  const { reply, answer } = await ask(page, "When was Marta Oakley’s last job?");
+  await expect(answer).toContainText("Open this client’s job history to see completed visits.");
+  await expect(reply.getByRole("link", { name: "Open client", exact: true })).toHaveAttribute("href", /id=d-oakley$/);
+  await expect(reply).not.toContainText(/next job|upcoming job/i);
+});
+
 test("a follow-up can refer to the client in the previous answer", async ({ page }) => {
   const first = await ask(page, "Where is Alicia Reyes located?");
   await expect(first.answer).toContainText("2200 Brookfield Commons Dr");
